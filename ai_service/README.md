@@ -192,6 +192,31 @@ question --+-- embed (RETRIEVAL_QUERY) --> vector search (cosine <=>) --+
 - Lowering the keyword weight moved one more question to first place. On 36 questions that's a small effect, so the weight is a setting, not a hard-coded truth. Re-run `python -m app.rag.evaluate` after changing documents or settings.
 - The two questions still not ranked first, "Why does paying my card bill not show up as spending?" and "Why does money in a savings account lose value?", have the right document at position 3 to 4. Both mix PPA words with general-finance meaning.
 
+### Retrieval quality, re-run with 46 questions (December 1, 2026)
+
+The set grew from 36 to 46 questions with the new help notes (money basics, payments in India, PPA terms, deleting an asset). Same settings: top 5, `gemini-embedding-001` at 768 dimensions, keyword weight 0.5. One embedding request.
+
+| Mode | hit@1 | hit@5 | MRR | (36 questions, Nov 24) |
+|---|---|---|---|---|
+| Vector only | 0.91 | 1.00 | 0.95 | 0.89 / 1.00 / 0.94 |
+| Keyword only | 0.72 | 0.93 | 0.81 | 0.69 / 0.94 / 0.81 |
+| **Hybrid (default)** | **0.93** | **0.98** | **0.95** | 0.94 / 1.00 / 0.97 |
+
+- **All 10 new questions are ranked first in hybrid mode**, including "what is credit and debit", "what is UPI", "NEFT vs IMPS vs RTGS", "what does unbilled spends mean" and both asset-deletion questions.
+- **One regression:** "I keep running out of money before payday, what can I do?" (expected `finance/01-budgeting-basics.md`) is no longer in the hybrid top 5. The new `finance/10-money-basics.md` (its "Income and expense" and "Cash flow" sections) now takes positions 1–2, followed by the emergency-fund note. Vector search alone still has the budgeting note at position 2, but keyword search misses it, and the fused ranking pushes it out. The answer would still be about spending more than you earn, but without the budgeting steps.
+- **Still not first, as before:** "Why does paying my card bill not show up as spending?" (position 3) and "Why does money in a savings account lose value over time?" (position 2).
+- **Lesson:** adding a document can push an existing question's right document out of the top 5. Re-run the evaluation after every knowledge change, not only after settings changes.
+
+**Fix (same day):** `finance/01-budgeting-basics.md` gained a "Running out of money before payday" section (plan the month on payday, a weekly limit, cut the wants, avoid borrowing to cover the gap, build a small buffer). The "Cash flow" paragraph in `finance/10-money-basics.md` now points to budgeting. Re-ingest embedded 2 chunks; then the evaluation was run again (one request each):
+
+| Mode | hit@1 | hit@5 | MRR |
+|---|---|---|---|
+| Vector only | 0.93 | 1.00 | 0.96 |
+| Keyword only | 0.72 | 0.96 | 0.82 |
+| **Hybrid (default)** | **0.96** | **1.00** | **0.97** |
+
+The payday question is now ranked first. The right note is in the top 5 for all 46 questions. Hybrid hit@1 (0.96) is above the 36-question baseline (0.94). Only the two long-standing questions are not first (positions 3 and 2). Production picks up the edited notes on the next Render deploy (`start.sh` re-ingests changed chunks).
+
 ### Incident: free-tier quota (November 24, 2026)
 
 The first real run embedded 94 chunks and then immediately sent 36 evaluation questions. Gemini returned `429 RESOURCE_EXHAUSTED`. The old retry backoff (1, 2 and 4 seconds) was too short for a per-minute window. A single probe request a few minutes later succeeded, which confirmed it was a **per-minute** limit, not a daily one.

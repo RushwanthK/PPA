@@ -63,6 +63,6 @@ Your **balance** is how much money is in an account at a moment. For a bank or s
 
 ## Cash flow
 
-**Cash flow** is money in minus money out over a period, usually a month. Positive cash flow means you are saving; negative means you are spending more than you earn.
+**Cash flow** is money in minus money out over a period, usually a month. Positive cash flow means you are saving; negative means you are spending more than you earn. If money keeps running out before payday, a budget is the fix: see the budgeting basics note.
 
 *This note is general education, not personal financial advice.*

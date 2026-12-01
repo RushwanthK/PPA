@@ -3,7 +3,7 @@ title: Budgeting basics
 category: finance
 audience: general
 sources: Reserve Bank of India financial-education material (rbi.org.in, "Financial Education" section); SEBI investor education (investor.sebi.gov.in)
-last_reviewed: 2026-11-23
+last_reviewed: 2026-12-01
 ---
 
 # Budgeting basics
@@ -39,6 +39,16 @@ Move your savings amount out **at the start of the month**, as soon as income ar
 ## Step 5: Review monthly
 
 Compare the plan with what actually happened. Adjust the categories that are always over budget, either by spending less or by planning more realistically.
+
+## Running out of money before payday
+
+If your money runs out before the next salary arrives, your spending in the month is higher than your take-home pay, or it is bunched at the start of the month. Practical steps:
+
+1. **Track the last two or three months** (Step 2) and find where the money went in the days after payday. Small, frequent expenses (food delivery, quick shopping, subscriptions) are the usual surprise.
+2. **Plan the month on payday:** set aside fixed bills, EMIs and savings first (Step 4), then divide what is left by the number of weeks until the next salary, and treat that as your weekly spending limit.
+3. **Cut or pause the "wants"** (Step 3) that keep going over, and cancel subscriptions you do not use.
+4. **Avoid borrowing to cover the gap.** Paying only the credit card's minimum due, or taking short-term loans for daily spending, makes the next month harder because interest is added.
+5. **Build a small buffer**, even one week's expenses, so a single surprise bill does not empty the account. Over time, grow it into an emergency fund.
 
 ## Common mistakes
 
