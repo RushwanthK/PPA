@@ -842,6 +842,11 @@ So a new migration file or an edited help note reaches Supabase on the next depl
 
 - Render's 750 free hours a month are shared by Flask and the AI service. Sleeping services use none, so don't add an always-on pinger to both.
 - The AI service sleeps after 15 minutes idle, so the first question after a break can wait up to about a minute.
+- **Wake at login (Dec 9):** the browser sends `POST /v1/wake` once a user signs in, so the cold start (about a minute) happens while they look at the dashboard, not on their first question.
+  - Why it is safe: login token required (anonymous calls get 401; if Flask cannot check the token, 503, fail closed); no request body is read; the reply is an empty 204; no model call, no database query, no quota or audit entry; only `POST` is allowed. The browser ignores any failure, so a wake problem never shows an error or logs the user out.
+  - Honest limit: Render wakes an instance on *any* request, even an unknown path, so the endpoint cannot stop strangers from waking the service. What the login check guarantees is that a stranger learns nothing and causes no work beyond a rejected token check.
+  - Bonus: the token check is cached (`AI_AUTH_CACHE_SECONDS`), so the first real question skips the Flask `/me` call.
+  - Why not a pinger: an always-on pinger would spend Render's 750 shared free hours even when nobody uses PPA; one call per login spends nothing extra.
 
 - **Step 6:** measure, then choose hosting (Render if it fits 512 MB; Supabase with the `ai` schema and a restricted role).
 - Commit only when the owner says it is production-worthy, on the branch the owner names.

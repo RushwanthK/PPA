@@ -285,3 +285,40 @@ def test_my_data_history_is_passed_on_and_limited():
     assert ok.status_code == 200 and too_many.status_code == 422 and too_long.status_code == 422
     assert assistant.calls[0][-1] == ("history", [("goa trip?", "₹4,300 all time.")])
     assert help_mode.status_code == 200 and assistant.calls[1] == (42, "how do I add a card?", None)
+
+
+# ---- Wake-up call after login (Dec 9) -----------------------------------------------
+
+def test_wake_with_a_valid_login_is_204_and_does_no_assistant_work():
+    assistant, auth = FakeAssistant(ANSWER), FakeAuth()
+    with make_client(assistant, auth) as client:
+        response = client.post("/v1/wake", headers={"Authorization": f"Bearer {TOKEN}"})
+    assert response.status_code == 204 and response.content == b""
+    assert auth.tokens == [TOKEN] and assistant.calls == []
+
+
+@pytest.mark.parametrize("header", [None, "Basic abc", "Bearer "])
+def test_wake_without_a_login_is_401(header):
+    headers = {"Authorization": header} if header else {}
+    with make_client(FakeAssistant(ANSWER)) as client:
+        response = client.post("/v1/wake", headers=headers)
+    assert response.status_code == 401
+    assert response.json() == {"error": "Please log in to continue."}
+
+
+def test_wake_with_an_invalid_token_is_401_and_fails_closed_when_auth_is_down():
+    with make_client(FakeAssistant(ANSWER), FakeAuth(AuthError())) as client:
+        assert client.post("/v1/wake", headers={"Authorization": f"Bearer {TOKEN}"}).status_code == 401
+    with make_client(FakeAssistant(ANSWER), FakeAuth(AuthUnavailable())) as client:
+        assert client.post("/v1/wake", headers={"Authorization": f"Bearer {TOKEN}"}).status_code == 503
+
+
+def test_wake_works_even_with_the_kill_switch_on():
+    # Waking the server is not using the assistant; the switch still blocks /v1/ask.
+    with make_client(auth=FakeAuth(), AI_ENABLED=False) as client:
+        assert client.post("/v1/wake", headers={"Authorization": f"Bearer {TOKEN}"}).status_code == 204
+
+
+def test_wake_accepts_post_only():
+    with make_client(FakeAssistant(ANSWER)) as client:
+        assert client.get("/v1/wake", headers={"Authorization": f"Bearer {TOKEN}"}).status_code == 405

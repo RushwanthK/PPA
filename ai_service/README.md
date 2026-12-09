@@ -245,6 +245,7 @@ Six tests cover these.
 | `POST` | `/v1/ask` | PPA login token | `{"question": "...", "category": "ppa" or "finance" (optional)}` returns a grounded answer |
 | `POST` | `/v1/ask` with `"mode": "my_data"` | PPA login token | Step 4: answers about the user's own PPA data (see "My data mode") |
 | `GET` | `/v1/usage` | PPA login token | Today's requests and tokens used, and the limits |
+| `POST` | `/v1/wake` | PPA login token | Dec 9: called by the browser right after login so a sleeping Render instance starts early. No body; returns 204; no model, database or quota work |
 
 Response of `/v1/ask`:
 
@@ -1021,6 +1022,7 @@ So a new migration file or an edited help note reaches Supabase on the next depl
 
 - Render's 750 free hours a month are shared by Flask and the AI service. Sleeping services use none, so don't add an always-on pinger to both.
 - The AI service sleeps after 15 minutes idle, so the first question after a break can wait up to about a minute.
+- Dec 9: the browser now wakes it at login (`POST /v1/wake`), so by the time the user opens the chat it is usually already up. This is one call per sign-in, not a pinger, so it uses no extra free hours while nobody is using PPA.
 
 The owner's own questions, checked in Flask against their pgAdmin SQL: Zomato ₹16,143.29; January ₹1,873.84 (largest ₹408.30); Goa trip ₹39,893 (23 rows); last haircut 15 Mar 2026, ₹300. All matched.
 

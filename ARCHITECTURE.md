@@ -577,6 +577,7 @@ React ──► AI service /v1/ask {mode: "my_data"}
 Browser (React :3000, Dashboard → AssistantChat)
    │  Authorization: Bearer <same login token>     CORS: AI_CORS_ORIGINS, no cookies
    ├──► AI service :8001  POST /v1/ask {question, mode: help | my_data}, GET /v1/usage
+   │        (Dec 9: also POST /v1/wake once at login, to start a sleeping Render instance early)
    │        └──► Flask GET /me (token check), Flask GET data endpoints (my_data), Groq
    └──► Flask :5000 (everything else, unchanged)
 ```

@@ -43,6 +43,7 @@ src/
 ├── services/
 │   ├── api.js             # axios instance + all API calls
 │   ├── assistantApi.js    # AI service client: /v1/ask, /v1/usage (same login token)
+│   │                      #   + wakeAssistant(): POST /v1/wake once at sign-in (App.js), failures ignored
 │   ├── authEvents.js      # app-wide "session expired" event (raised on 401)
 │   └── backendStatus.js   # tracks slow "backend waking up" requests (Render cold start)
 └── setupTests.js          # global Jest setup

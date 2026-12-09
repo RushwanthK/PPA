@@ -63,6 +63,21 @@ export const askAssistant = async (question, mode = 'help', history = []) => {
   }
 };
 
+// Render's free tier puts the AI service to sleep after 15 idle minutes. Called once right
+// after login so it starts waking while the user is on the dashboard. Fire-and-forget:
+// login required on the server, nothing is sent or returned, and every failure is ignored
+// (it never shows an error and never logs the user out; the chat handles real errors).
+const WAKE_TIMEOUT_MS = 90000; // a cold start can take about a minute
+export const wakeAssistant = async () => {
+  if (!isAssistantConfigured() || !localStorage.getItem('token')) return false;
+  try {
+    await client.post('/v1/wake', null, { timeout: WAKE_TIMEOUT_MS });
+    return true;
+  } catch (error) {
+    return false;
+  }
+};
+
 export const getAssistantUsage = async () => {
   try {
     const response = await client.get('/v1/usage');

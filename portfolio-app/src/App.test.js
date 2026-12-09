@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router-dom';
 
 import App from './App';
 import { notifySessionExpired } from './services/authEvents';
+import { wakeAssistant } from './services/assistantApi';
 
 // Replace the heavy, API-driven pages with light stand-ins. These tests are
 // about routing and authentication behavior, not the page contents.
@@ -14,6 +15,8 @@ jest.mock('./pages/creditcard', () => () => <h1>Credit cards page</h1>);
 jest.mock('./pages/bank', () => () => <h1>Banks page</h1>);
 jest.mock('./components/dialogs/ProfileDialog', () => () => null);
 jest.mock('./components/AssistantChat', () => () => <aside aria-label="PPA Assistant" />);
+// The wake-up call to the AI service after login (Dec 9); its own behaviour is tested in assistantApi.test.js.
+jest.mock('./services/assistantApi', () => ({ wakeAssistant: jest.fn(() => Promise.resolve(true)) }));
 
 const TEST_USER = {
   id: 1,
@@ -102,6 +105,19 @@ describe('App routing and session handling', () => {
     renderApp('/assets');
     expect(await screen.findByRole('heading', { name: 'Assets page' })).toBeInTheDocument();
     expect(await screen.findByRole('complementary', { name: 'PPA Assistant' })).toBeInTheDocument();
+  });
+
+  test('wakes the AI service once a user is signed in, and not on the login page', async () => {
+    wakeAssistant.mockClear();
+    renderApp('/');
+    await screen.findByRole('heading', { name: 'Login' });
+    expect(wakeAssistant).not.toHaveBeenCalled();
+
+    localStorage.setItem('token', 'stored-token');
+    global.fetch = mockFetchResponse(200, TEST_USER);
+    renderApp('/dashboard');
+    await screen.findByRole('heading', { name: 'Dashboard page' });
+    expect(wakeAssistant).toHaveBeenCalledTimes(1);
   });
 
   test('clears an expired stored token (401 from /me) and shows login', async () => {

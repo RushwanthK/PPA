@@ -4,7 +4,7 @@ import asyncio
 from datetime import datetime, timedelta, timezone
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
@@ -193,6 +193,18 @@ async def ask(body: AskRequest, request: Request, user: CurrentUser = Depends(cu
         data=[b.for_user() for b in result.data],   # figures and tables; model instructions hidden
         links=result.links,
     )
+
+
+@router.post("/wake", status_code=204)
+async def wake(user: CurrentUser = Depends(current_user)) -> Response:
+    """Called by the browser right after login, so a sleeping Render instance starts while
+    the user is still on the dashboard instead of on their first question.
+
+    Safe by design: login required (anonymous callers get 401), no body is read, nothing
+    is returned (204), and no model, database or quota work is done. The only side effect
+    is that the login check is cached, so the first real question skips that Flask call.
+    """
+    return Response(status_code=204)
 
 
 @router.get("/usage", response_model=UsageTodayOut)

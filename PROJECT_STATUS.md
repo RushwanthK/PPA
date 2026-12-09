@@ -114,8 +114,72 @@ A separate project-document learning chatbot and the PPA Knowledge Copilot are p
   - Nov 27: AI service deploys like Flask: `ai_service/Dockerfile` + `start.sh` apply AI migrations and sync help notes to Supabase on every deploy. One-time Supabase setup in `ai_service/db/supabase_setup.sql` (restricted login `ppa_ai_app`, owns only the `ai` schema). Rehearsed locally; the migration runner fix found there is in `app/migrate.py`. Exact steps: `ai_service/README.md`, "Deploying: Render (free) + Supabase".
   - Follow-up: the CI workflow does not run the AI service tests yet.
   - Done (Nov 27): CI job `ai-service` (parallel with the Flask/frontend job) runs the AI service tests against a `pgvector/pgvector:0.8.1-pg17` service container and builds the AI service Docker image. In CI, missing-database tests fail instead of skipping. `.claude/` is git-ignored. First CI run: 4 database tests failed (CI database had no `vector`/`ai`); fixed by running `db/init/001_extensions.sql` in the job.
+  - Dec 9: the AI service now wakes up at login, not on the first question. The browser sends `POST /v1/wake` once a user is signed in (after login, or after a reload with a stored session). The endpoint needs the login token (401 without it, 503 if Flask cannot check it), reads no body, returns 204 with nothing, and does no model, database or quota work. The browser ignores every failure (no error shown, no logout). Tests: AI service 393, Flask 497, frontend 248, all passing. Production: redeploy the AI service on Render and the frontend on Vercel; no new environment variables or Supabase changes.
 
 Root `pytest.ini` now has `testpaths = tests`, so Flask's test run does not collect the AI service tests. Details are in `ai_service/README.md`.
+
+### Planned (not started): RAG transparency dashboard (noted December 3, 2026)
+
+**Goal:** a dashboard that shows, for the question just asked, what happened inside the assistant and how close each decision was. It is for tuning the RAG: the chunk size, the relevance gate, the keyword weight, the prompts and the trips.
+
+**Scope:**
+
+- **Both modes:** Help mode (PPA help notes and finance notes) and My data mode.
+- **Live view only:** it shows the metrics of the question being asked. Storing the metrics of every question is **not** required (the existing `ai.audit_log` already keeps per-question totals and `trips`).
+- **Production or not:** decided after it is built. Until then it is a local and testing tool.
+
+**Metrics to show:**
+
+1. **Vector search, top 5:** each chunk's note and section, with its similarity score.
+2. **Keyword search, top 5:** each chunk's note and section, with its keyword rank.
+3. **Relevance gate (help mode):** the best similarity against the threshold (currently 0.61), and how close it was.
+4. **Token and quota usage at each stage:**
+   - the question's own quota (the per-user daily question count);
+   - after the relevance gate, before the model call (whether a model call was needed, and the context about to be sent);
+   - the model call's tokens (input, output), and what is left of the daily quotas.
+5. **How many trips (model calls) happened**, with each trip's purpose and provider (Groq or Gemini fallback) and its tokens. My data mode already records these in `trips`.
+
+6. **What was sent and what was dropped, readable, for both modes:** each chunk or data item as text, marked *sent* or *dropped*, with the limit that dropped it.
+   - **Help mode:** top-K (`RAG_TOP_K`), and the context budget (`CONTEXT_MAX_TOKENS`, 1,800). `fit_to_budget` drops whole chunks from the bottom of the ranking; it never compresses or cuts text, and always keeps the best chunk.
+   - **My data mode:** history cut-offs (3 turns; answers cut to 450 characters in the browser and 800 in the service), the 6 search words and 3 must-match entries, the 30-row cap, descriptions cut to 80 characters, columns removed when picking, and money-movement and savings exclusions.
+7. **Estimated vs actual input tokens, per trip:** the application's breakdown (system prompt, tool menu, history, question, context or rows, each estimated at about 4 characters per token) next to Groq's or Gemini's reported input and output tokens, and the difference. Today only the context chunks are estimated, and only the provider's totals are recorded (`trips`).
+8. **Controls:** which setting or code limit governs each cut, so it can be tuned from the dashboard's findings.
+
+**Access and privacy (owner's decision, December 9, 2026):**
+
+- The dashboard is behind the normal PPA login and shows **only the logged-in user's own questions and data**.
+- The same rule applies locally and in production, if the owner decides to deploy it.
+- My data details are personal, so they are never shown to anyone else or in a public view.
+
+**Status:** an idea only; nothing is built yet. Build it only when the owner asks.
+
+### Optional, after the metrics dashboard: context compression (noted December 9, 2026)
+
+**When:** only **after** the RAG transparency dashboard is built, and only **if** it shows answers are inaccurate because of token limits or dropped context. This is completely optional, not a commitment.
+
+**Lossless options (the same information in fewer tokens; try these first):**
+
+1. **Compact row format:** name the columns once and send each row as values only, with shorter dates (no repeated year). Already half done: columns are listed once.
+2. **Remove words every row shares:** e.g. when the search is "goa", say "all rows are from the Goa trip" once and send "31st bf", "petrol 1st jan" instead of "goa trip …" on every row. Often saves 20–30% of row text.
+3. **Send only the fields the model needs.** Already done when picking (no account column, and no type column when the search fixes it).
+4. **Send fixed text only when it's needed.** Already done: the pick rules come only with a list to pick from, and later trips get only the tool they need.
+5. **Short codes for repeated values:** e.g. "A = HDFC Regalia" once, then "A" on each row. Helps only when values repeat a lot.
+6. **Prompt caching (provider-side):** the identical start of each request (rules plus tool menu) may be cached by the provider. It doesn't shrink what the model reads; whether it helps on Groq's free tier needs checking. (Set aside earlier.)
+
+With 1, 2 and 5 together, a 30-row pick list could plausibly shrink by about a third.
+
+**Lossy options (bigger savings, with risk of losing something; only with testing against known answers):**
+
+7. **Code decides the obvious rows first:** rows with "petrol", "cab" or "parking" are counted as travel by code, and only unclear rows go to the model. Fewer tokens, and it could get past the 30-row pick cap. Risk: code rules can be wrong.
+8. **Group near-identical rows:** e.g. "water ×3 (₹100, ₹120, ₹100)" as one line. Small risk that rows that look alike don't belong together.
+9. **Help mode: summarise long notes, or send only the relevant sentences of a chunk.** Risk: a sentence that seemed irrelevant was the answer. Writing concise notes is the safer lever.
+10. **Compression by a smaller AI model** (e.g. LLMLingua). Not recommended for finance data: it can drop the very word or number that mattered.
+
+**Guiding rules:**
+
+- Totals, counts and averages are always computed by SQL over all rows, so compression must never touch the numbers.
+- Choose options from the dashboard's per-trip token breakdown (rows, rules, tool menu or history, whichever is biggest).
+- Re-check against known answers (e.g. Goa travel ₹2,350, Shree gifts ₹4,698.53, Zomato ₹16,143.29) after any change.
 
 ### Remaining Roadmap
 

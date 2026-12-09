@@ -18,6 +18,7 @@ import { AuthProvider, useAuth } from './AuthContext';
 import './App.css';
 import ProfileDialog from './components/dialogs/ProfileDialog';
 import { useBackendStatus } from './services/backendStatus';
+import { wakeAssistant } from './services/assistantApi';
 
 // Route-level code splitting:
 // pages are loaded only when the user navigates to them.
@@ -77,6 +78,16 @@ function AppContent() {
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+
+  // Wake the AI service (Render free tier sleeps after 15 idle minutes) as soon as a user is
+  // signed in: after login, and after a page reload with a stored session. Runs once per
+  // sign-in, in the background; failures are ignored (see wakeAssistant).
+  const signedIn = Boolean(user);
+  useEffect(() => {
+    if (signedIn) {
+      wakeAssistant();
+    }
+  }, [signedIn]);
 
   // Close the navigation menu when the Escape key is pressed.
   useEffect(() => {

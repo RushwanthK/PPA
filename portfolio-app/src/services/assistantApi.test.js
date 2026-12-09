@@ -72,4 +72,28 @@ describe('assistantApi', () => {
     mockHandlers.get.mockRejectedValue({ message: 'Network Error' });
     await expect(loadApi().getAssistantUsage()).rejects.toThrow('not reachable');
   });
+  test('wakeAssistant posts to /v1/wake with nothing in the body and a long timeout', async () => {
+    mockHandlers.post.mockResolvedValue({ status: 204 });
+    await expect(loadApi().wakeAssistant()).resolves.toBe(true);
+    expect(mockHandlers.post).toHaveBeenCalledWith('/v1/wake', null, { timeout: 90000 });
+  });
+
+  test('wakeAssistant ignores every failure: no error, no logout', async () => {
+    const { notifySessionExpired } = require('./authEvents');
+    notifySessionExpired.mockClear();
+    mockHandlers.post.mockRejectedValue({ response: { status: 401, data: { error: 'Please log in to continue.' } } });
+    await expect(loadApi().wakeAssistant()).resolves.toBe(false);
+    mockHandlers.post.mockRejectedValue({ message: 'Network Error' });
+    await expect(loadApi().wakeAssistant()).resolves.toBe(false);
+    expect(notifySessionExpired).not.toHaveBeenCalled();
+  });
+
+  test('wakeAssistant does nothing without a login token or without the AI service URL', async () => {
+    localStorage.removeItem('token');
+    await expect(loadApi().wakeAssistant()).resolves.toBe(false);
+    localStorage.setItem('token', 'tok');
+    process.env.REACT_APP_AI_API_URL = '';
+    await expect(loadApi().wakeAssistant()).resolves.toBe(false);
+    expect(mockHandlers.post).not.toHaveBeenCalled();
+  });
 });
