@@ -34,6 +34,12 @@ investments are recorded as "expense" rows in PPA but are not spending, and coun
 them double-counts card spends (once on the card, again when the bill is paid). The
 categories listed in MONEY_MOVEMENT_CATEGORIES (comma-separated, case-insensitive;
 default below) can be excluded, included or queried on their own.
+
+Update (Dec 28): names=N also returns the different names (descriptions) the user wrote for
+the matching rows, each with its category, count and total. The AI uses it for vague
+questions ("online food orders"): it reads the user's own names first and picks the ones
+that fit, instead of guessing search words. If there are more than N names, only the
+largest N are returned and names_total says how many there are.
 """
 
 import os
@@ -79,6 +85,7 @@ MAX_TEXT = 60
 MAX_ROWS = 30   # 20 until Nov 26; 30 so one trip or month can be listed whole and picked from
 DEFAULT_ROWS = 10
 MAX_GROUPS = 12
+MAX_NAMES = 200  # about two months of everything, or one kind of spending over all time
 DESCRIPTION_CHARS = 80
 
 DEFAULT_MONEY_MOVEMENT = ("transfer", "self", "self transfer", "cc bill", "cc bills", "credit card bill",
@@ -188,6 +195,13 @@ def parse_query(args):
     if not 0 <= limit <= MAX_ROWS:
         raise ValueError(f"limit must be between 0 and {MAX_ROWS}")
 
+    try:
+        names = int(args.get("names", 0))
+    except ValueError:
+        raise ValueError("names must be a whole number") from None
+    if not 0 <= names <= MAX_NAMES:
+        raise ValueError(f"names must be between 0 and {MAX_NAMES}")
+
     return {
         "terms": terms,
         "must_match": must_match,
@@ -202,6 +216,7 @@ def parse_query(args):
         "group_by": _choice(args, "group_by", GROUP_BY, "none"),
         "sort": _choice(args, "sort", SORTS, "date_desc"),
         "limit": limit,
+        "names": names,
     }
 
 
@@ -295,7 +310,7 @@ def run_query(user_id, q):
 
     result = {
         "query": {k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in q.items()
-                  if v not in (None, [], "")},
+                  if v not in (None, [], "") and (k != "names" or v)},
         "matched": sum(row["count"] for row in totals),
         "totals": totals,
     }
@@ -346,6 +361,21 @@ def run_query(user_id, q):
                       "share_pct": round(float(s or 0) * 100 / focus_total, 1) if focus_total else 0.0}
                      for k, n, s in shown],
             "other_total": _round(sum(s or 0 for _, _, s in groups[MAX_GROUPS:])),
+        }
+
+    if q["names"] and result["matched"]:
+        # "Zomato", "zomato " and "ZOMATO" are one name; the same name in two categories is two.
+        clean = func.trim(func.regexp_replace(func.coalesce(Transaction.description, ""), r"\s+", " ", "g"))
+        key = func.lower(clean)
+        total = func.sum(amount)
+        names = (query.with_entities(func.min(clean), category, KIND, func.count(), total,
+                                     func.min(Transaction.date), func.max(Transaction.date))
+                 .group_by(key, category, KIND).order_by(total.desc(), key, category).all())
+        result["names"] = {
+            "names_total": len(names),
+            "rows": [{"name": (name or "(none)")[:DESCRIPTION_CHARS], "category": c, "type": t, "count": n,
+                      "total": _round(s), "first_date": _ist_day(first), "last_date": _ist_day(last)}
+                     for name, c, t, n, s, first, last in names[:q["names"]]],
         }
 
     if q["limit"] and result["matched"]:

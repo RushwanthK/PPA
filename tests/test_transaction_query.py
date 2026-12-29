@@ -191,6 +191,29 @@ def test_grouping_by_category_month_account_and_description(authenticated_client
     assert income["type"] == "income" and income["rows"][0]["key"] == "Salary"
 
 
+def test_names_lists_each_different_name_once_with_exact_totals(authenticated_client, ledger, db_session,
+                                                                test_user, test_bank):
+    for text, amount in (("zomato", 60), ("  ZOMATO ", 40)):
+        db_session.add(BankTransaction(user_id=test_user.id, bank_id=test_bank.id, amount=amount, category="food",
+                                       description=text, transaction_type="expense", date=utc("2026-11-21 04:30")))
+    db_session.commit()
+    data = query(authenticated_client, terms=["food"], type="expense", names=50, limit=0).get_json()
+    names = data["names"]
+    assert names["names_total"] == 2 == len(names["rows"]) and "rows" not in data
+    swiggy, zomato = names["rows"]                                       # largest total first
+    assert (swiggy["name"], swiggy["count"], swiggy["total"]) == ("Swiggy order", 1, 450.0)
+    assert zomato["name"].lower() == "zomato" and zomato["category"] == "Food" and zomato["type"] == "expense"
+    assert (zomato["count"], zomato["total"]) == (3, 200.0)              # 100 + 60 + 40: spelling merged
+    assert (zomato["first_date"], zomato["last_date"]) == ("2026-11-01", "2026-11-21")
+    assert sum(n["total"] for n in names["rows"]) == data["totals"][0]["total"]
+
+    cut = query(authenticated_client, terms=["food"], type="expense", names=1, limit=0).get_json()["names"]
+    assert cut["names_total"] == 2 and [n["name"] for n in cut["rows"]] == ["Swiggy order"]
+    # Not asked for: not returned, and the query echo is unchanged.
+    plain = query(authenticated_client, terms=["food"]).get_json()
+    assert "names" not in plain and "names" not in plain["query"]
+
+
 def test_savings_withdrawals_are_spending_and_deposits_and_transfers_left_out(
         authenticated_client, ledger, db_session, test_user, test_saving):
     saving = dict(user_id=test_user.id, saving_id=test_saving.id)
@@ -240,6 +263,8 @@ def test_savings_withdrawals_are_spending_and_deposits_and_transfers_left_out(
     ({"sort": "id; drop table"}, "sort must be"),
     ({"limit": 31}, "limit must be between"),
     ({"limit": "ten"}, "whole number"),
+    ({"names": 201}, "names must be between"),
+    ({"names": "all"}, "names must be a whole"),
     ({"min_amount": "abc"}, "must be a number"),
     ({"min_amount": 10, "max_amount": 5}, "min_amount must be at most"),
     ({"start_date": "2026-11-30", "end_date": "2026-11-01"}, "Start date"),

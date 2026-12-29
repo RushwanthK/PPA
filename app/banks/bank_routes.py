@@ -13,6 +13,7 @@ from ..models import Bank, Saving, BankTransaction
 from .. import db
 from ..utils.financial_util import money
 from ..utils.dashboard_cache import invalidate_dashboard_cache
+from ..utils.input_checks import number, transaction_text_error
 
 bank_routes = Blueprint("bank_routes", __name__)
 
@@ -34,7 +35,7 @@ def create_bank():
     name = name.strip()
 
     try:
-        balance = float(data.get("balance", 0))
+        balance = number(data.get("balance", 0))
     except (TypeError, ValueError):
         return jsonify({
             "error": "Balance must be a valid number"
@@ -166,7 +167,7 @@ def update_bank(bank_id):
 @jwt_required()
 def delete_bank(bank_id):
     user_id = int(get_jwt_identity())
-    bank = Bank.query.filter_by(id=bank_id, user_id=user_id).first()
+    bank = Bank.query.filter_by(id=bank_id, user_id=user_id).with_for_update().first()
     if not bank:
         return jsonify({"error": "Bank not found"}), 404
     
@@ -192,10 +193,12 @@ def delete_bank(bank_id):
 def add_bank_transaction(bank_id):
     user_id = int(get_jwt_identity())
 
+    # Locked until this request ends, so a second request at the same moment waits and
+    # then decides on the new balance.
     bank = Bank.query.filter_by(
         id=bank_id,
         user_id=user_id
-    ).first()
+    ).with_for_update().first()
 
     if not bank:
         return jsonify({
@@ -210,7 +213,7 @@ def add_bank_transaction(bank_id):
         }), 400
 
     try:
-        amount = float(data["amount"])
+        amount = number(data["amount"])
     except (TypeError, ValueError):
         return jsonify({
             "error": "Amount must be a valid number"
@@ -227,6 +230,10 @@ def add_bank_transaction(bank_id):
         return jsonify({
             "error": "Invalid transaction type"
         }), 400
+
+    text_error = transaction_text_error(data)
+    if text_error:
+        return jsonify({"error": text_error}), 400
 
     if transaction_type == "expense" and bank.balance < amount:
         return jsonify({

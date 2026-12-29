@@ -10,6 +10,7 @@ from .. import db
 from ..utils.errors import server_error
 from ..utils.financial_util import money 
 from ..utils.dashboard_cache import invalidate_dashboard_cache
+from ..utils.input_checks import number, transaction_text_error
 
 from .credit_card_util import (
     calculate_current_cycle_start,
@@ -44,7 +45,7 @@ def create_credit_card():
         if not 1 <= billing_cycle_start <= 31:
             return jsonify({"error": "Billing cycle start must be between 1-31"}), 400
             
-        limit = float(data['limit'])
+        limit = number(data['limit'])
         if limit <= 0:
             return jsonify({"error": "Limit must be positive"}), 400
             
@@ -158,7 +159,7 @@ def update_credit_card(card_id):
             changes_made = True
 
         if 'limit' in data:
-            new_limit = float(data['limit'])
+            new_limit = number(data['limit'])
             if new_limit <= 0:
                 return jsonify({"error": "Limit must be positive"}), 400
             if new_limit < card.used:
@@ -409,6 +410,10 @@ def add_credit_card_transaction(card_id):
     if 'date' not in data:
         return jsonify({"error": "Transaction date is required (DDMMYYYY format)"}), 400
 
+    text_error = transaction_text_error(data)
+    if text_error:
+        return jsonify({"error": text_error}), 400
+
     try:
         # Parse and validate date
         date_part = datetime.strptime(data['date'], '%Y-%m-%d')
@@ -426,7 +431,7 @@ def add_credit_card_transaction(card_id):
         if transaction_date > datetime.now(timezone.utc):
             return jsonify({"error": "Transaction date cannot be in the future"}), 400
 
-        amount = float(data['amount'])
+        amount = number(data['amount'])
         if amount == 0:
             return jsonify({"error": "Amount cannot be zero"}), 400
 

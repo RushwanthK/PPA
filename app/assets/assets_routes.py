@@ -25,6 +25,7 @@ from ..models import (
 )
 from ..utils.financial_util import money
 from ..utils.dashboard_cache import invalidate_dashboard_cache
+from ..utils.input_checks import transaction_text_error
 
 
 assets_routes = Blueprint(
@@ -373,12 +374,15 @@ def add_asset_transaction(asset_id):
         get_jwt_identity()
     )
 
+    # Locked until this request ends, so a second request at the same moment waits and
+    # then decides on the new balance.
     asset = (
         Asset.query
         .filter_by(
             id=asset_id,
             user_id=user_id,
         )
+        .with_for_update()
         .first()
     )
 
@@ -415,6 +419,10 @@ def add_asset_transaction(asset_id):
                 "Invalid transaction type"
             )
         }), 400
+
+    text_error = transaction_text_error(data)
+    if text_error:
+        return jsonify({"error": text_error}), 400
 
     if (
         transaction_type == "withdraw"
@@ -591,6 +599,7 @@ def delete_asset(asset_id):
             id=asset_id,
             user_id=user_id,
         )
+        .with_for_update()
         .first()
     )
 

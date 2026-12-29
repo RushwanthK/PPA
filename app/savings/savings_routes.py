@@ -3,7 +3,6 @@ from flask_jwt_extended import jwt_required, get_jwt_identity
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy import String, cast, or_
 from datetime import datetime, timezone
-import math
 import pytz
 
 from ..models import Bank, Saving, SavingTransaction
@@ -11,6 +10,7 @@ from .. import db
 from ..utils.errors import server_error
 from ..utils.financial_util import money
 from ..utils.dashboard_cache import invalidate_dashboard_cache
+from ..utils.input_checks import number, transaction_text_error
 
 savings_routes = Blueprint("savings_routes", __name__)
 
@@ -115,10 +115,12 @@ def get_savings():
 def update_saving(saving_id):
     user_id = int(get_jwt_identity())
 
+    # Locked until this request ends, so a second request at the same moment waits and
+    # then decides on the new balance.
     saving = Saving.query.filter_by(
         id=saving_id,
         user_id=user_id
-    ).first()
+    ).with_for_update().first()
 
     if not saving:
         return jsonify({
@@ -157,6 +159,13 @@ def update_saving(saving_id):
     # Validate a bank change completely BEFORE modifying
     # either bank or the saving.
     if 'bank_id' in data and data['bank_id'] != saving.bank_id:
+        # Money moves between the two banks: lock both, always lowest id first, so two
+        # moves in opposite directions cannot wait for each other forever.
+        Bank.query.filter(
+            Bank.id.in_([data['bank_id'], saving.bank_id]),
+            Bank.user_id == user_id
+        ).order_by(Bank.id).with_for_update().all()
+
         new_bank = Bank.query.filter_by(
             id=data['bank_id'],
             user_id=user_id
@@ -241,10 +250,13 @@ def update_saving(saving_id):
 def add_saving_transaction(saving_id):
     user_id = int(get_jwt_identity())
 
+    # Locked until this request ends, so a second request at the same moment waits and
+    # then decides on the new balance.
+    # Lock order everywhere: the savings account first, then its bank.
     saving = Saving.query.filter_by(
         id=saving_id,
         user_id=user_id
-    ).first()
+    ).with_for_update().first()
 
     if not saving:
         return jsonify({
@@ -265,14 +277,8 @@ def add_saving_transaction(saving_id):
         }), 400
 
     try:
-        amount = float(data['amount'])
-    except (TypeError, ValueError):
-        return jsonify({
-            "error": "Invalid amount"
-        }), 400
-
-    # Reject NaN and Infinity.
-    if not math.isfinite(amount):
+        amount = number(data['amount'])    # refuses NaN and Infinity too
+    except ValueError:
         return jsonify({
             "error": "Invalid amount"
         }), 400
@@ -291,6 +297,10 @@ def add_saving_transaction(saving_id):
             )
         }), 400
 
+    text_error = transaction_text_error(data)
+    if text_error:
+        return jsonify({"error": text_error}), 400
+
     if (
         transaction_type == 'withdrawal'
         and saving.balance < amount
@@ -302,7 +312,7 @@ def add_saving_transaction(saving_id):
     bank = Bank.query.filter_by(
         id=saving.bank_id,
         user_id=user_id
-    ).first()
+    ).with_for_update().first()
 
     if not bank:
         return jsonify({
@@ -490,7 +500,7 @@ def delete_saving(saving_id):
     saving = Saving.query.filter_by(
         id=saving_id,
         user_id=user_id
-    ).first()
+    ).with_for_update().first()
 
     if not saving:
         return jsonify({
