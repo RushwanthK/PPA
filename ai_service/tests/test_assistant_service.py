@@ -220,11 +220,27 @@ async def test_caps_switched_off_still_count_and_report_against_groqs_free_tier(
     assert usage["token_budget_left_pct"] == 83 and usage["token_budget_source"] == "groq_free_tier"
 
 
+async def test_groq_requests_can_run_out_before_tokens(pool, kb):
+    svc = service(pool, kb, FakeChat(), ASSISTANT_LIMITS_ENABLED=False, GROQ_FREE_DAILY_REQUESTS=4)
+    trips = [{"provider": "groq", "ok": True}, {"provider": "groq", "ok": False, "status": 429},
+             {"provider": "groq", "ok": False, "status": 500}, {"provider": "gemini", "ok": True}]
+    async with pool.acquire() as conn:
+        for user, age in ((5, "1 hour"), (6, "23 hours"), (6, "25 hours")):    # every user; the last is too old
+            await conn.execute(
+                "INSERT INTO ai.audit_log (user_id, outcome, question_sha256, question_chars, latency_ms, trips, created_at)"
+                f" VALUES ($1, 'answered', 'x', 1, 1, $2::jsonb, now() - interval '{age}')", user, json.dumps(trips[:2] if age == "1 hour" else trips))
+    usage = await svc.usage.today(5)
+    assert (usage["groq_requests_used"], usage["groq_requests_limit"]) == (3, 4)
+    assert (usage["budget_left_pct"], usage["budget_limited_by"]) == (25, "requests")
+    assert usage["token_budget_left_pct"] == 100
+
+
 async def test_with_caps_on_the_percentage_is_of_the_users_own_cap(pool, kb):
     svc = service(pool, kb, FakeChat(), ASSISTANT_DAILY_TOKENS=1000)
     await svc.ask(5, "card payment?")
     usage = await svc.usage.today(5)
     assert usage["token_budget_source"] == "ppa_daily_cap" and usage["token_budget_left_pct"] == 66
+    assert (usage["budget_left_pct"], usage["budget_limited_by"]) == (66, "tokens")
 
 
 async def test_quota_reservation_is_atomic_under_concurrency(pool, kb):

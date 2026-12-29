@@ -33,6 +33,7 @@ class ToolChatResult:
     output_tokens: int = 0
     finish_reason: str = "unknown"
     latency_ms: int = 0
+    limits: dict | None = None   # what is left of Groq's limits, from its reply headers
 
     def assistant_message(self) -> dict:
         """The model's turn, to send back with the tool results in the next round."""
@@ -66,7 +67,7 @@ class GroqChatModel:
         result = await self.chat([{"role": m.role, "content": m.content} for m in messages],
                                  max_tokens=max_tokens, temperature=temperature)
         return LLMResult(result.text, result.provider, result.model, result.input_tokens, result.output_tokens,
-                         result.finish_reason, result.latency_ms)
+                         result.finish_reason, result.latency_ms, result.limits)
 
     async def chat(self, messages: list[dict], *, max_tokens: int, temperature: float = 0.2,
                    tools: list[dict] | None = None, tool_choice: str | None = None) -> ToolChatResult:
@@ -126,6 +127,7 @@ class GroqChatModel:
             output_tokens=int(usage.get("completion_tokens", 0)),
             finish_reason=choice.get("finish_reason") or "unknown",
             latency_ms=int((time.perf_counter() - started) * 1000),
+            limits=read_limits(response.headers) if self.provider == "groq" else None,
         )
 
 
@@ -134,6 +136,17 @@ class GroqChatModel:
 
 
 QUOTA_WARN_FRACTION = 0.1
+
+
+def read_limits(headers) -> dict | None:
+    """Requests are per day, tokens are per minute."""
+    limits = {}
+    for kind in ("requests", "tokens"):
+        for side in ("limit", "remaining"):
+            value = parse_seconds(headers.get(f"x-ratelimit-{side}-{kind}"))
+            if value is not None:
+                limits[f"{side}_{kind}"] = int(value)
+    return limits or None
 
 
 def watch_quota(headers) -> None:

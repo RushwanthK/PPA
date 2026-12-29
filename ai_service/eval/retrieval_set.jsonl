@@ -44,3 +44,7 @@
 {"question": "why are transfers left out of my spending total", "expected": ["ppa/08-terms-and-how-figures-are-counted.md"]}
 {"question": "how to delete an asset in assets page", "expected": ["ppa/05-assets.md"]}
 {"question": "why can't I delete my asset", "expected": ["ppa/05-assets.md"]}
+{"question": "How to add money to a bank?", "expected": ["ppa/02-banks.md"], "sections": ["Adding money to a bank", "Recording transactions"]}
+{"question": "How do I take money out of a bank?", "expected": ["ppa/02-banks.md"], "sections": ["Taking money out of a bank", "Recording transactions"]}
+{"question": "How do I put money into my savings account?", "expected": ["ppa/03-savings.md"], "sections": ["Deposits and withdrawals"]}
+{"question": "How do I add an expense to my credit card?", "expected": ["ppa/04-credit-cards.md"], "sections": ["Recording spending (expenses)"]}

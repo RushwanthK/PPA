@@ -4,7 +4,7 @@ import asyncio
 from datetime import datetime, timedelta, timezone
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
@@ -158,6 +158,11 @@ class UsageTodayOut(BaseModel):
     token_budget_used: int = 0
     token_budget_left_pct: int = 0
     token_budget_source: str = "ppa_daily_cap"   # or "groq_free_tier" when the per-user caps are off
+    # Dec 27: Groq's request limit can run out before its tokens. Counted only with the caps off.
+    groq_requests_used: int = 0
+    groq_requests_limit: int = 0
+    budget_left_pct: int = 0
+    budget_limited_by: Literal["tokens", "requests"] = "tokens"
 
 
 # ---- Endpoints -------------------------------------------------------------------------
@@ -211,3 +216,28 @@ async def wake(user: CurrentUser = Depends(current_user)) -> Response:
 async def usage_today(user: CurrentUser = Depends(current_user),
                       assistant: AssistantService = Depends(get_assistant)) -> UsageTodayOut:
     return UsageTodayOut(**await assistant.usage.today(user.id))
+
+
+class HistoryRow(BaseModel):
+    """One past question of the signed-in user: labels and counts. No text is stored."""
+    request_id: str | None
+    created_at: datetime
+    mode: str
+    outcome: str
+    provider: str | None
+    model: str | None
+    finish_reason: str | None
+    prompt_version: str | None
+    top_similarity: float | None
+    input_tokens: int
+    output_tokens: int
+    latency_ms: int
+    tools: list[str]
+    trips: list[dict]
+
+
+@router.get("/usage/history", response_model=list[HistoryRow])
+async def usage_history(days: int = Query(30, ge=1, le=90), user: CurrentUser = Depends(current_user),
+                        assistant: AssistantService = Depends(get_assistant)) -> list[HistoryRow]:
+    """Read by the insights service, with the user's own login, for the AI Insights page."""
+    return [HistoryRow(**row) for row in await assistant.usage.history(user.id, days)]

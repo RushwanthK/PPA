@@ -6,10 +6,15 @@ the request itself is wrong, so it surfaces immediately instead of being hidden.
 """
 
 import logging
+from dataclasses import replace
 
 from .base import ChatModel, LLMError, LLMResult, Message
 
 log = logging.getLogger("ppa_ai.llm")
+
+
+def _tried(errors: list[LLMError]) -> tuple[dict, ...]:
+    return tuple({"provider": e.provider, "status": e.status} for e in errors)
 
 
 class FallbackChatModel:
@@ -24,8 +29,10 @@ class FallbackChatModel:
         errors: list[LLMError] = []
         for model in self.models:
             try:
-                return await model.complete(messages, max_tokens=max_tokens, temperature=temperature)
+                result = await model.complete(messages, max_tokens=max_tokens, temperature=temperature)
+                return replace(result, failed=_tried(errors)) if errors else result
             except LLMError as exc:
+                exc.failed = _tried([*errors, exc])
                 if not exc.retryable:
                     raise
                 log.warning("%s unavailable (%s); trying next provider", exc.provider, exc)
@@ -35,6 +42,8 @@ class FallbackChatModel:
         # Every provider is down or rate-limited. The user can retry as soon as the
         # first one recovers, so report the shortest known wait.
         waits = [e.retry_after for e in errors]
-        raise LLMError("All providers failed: " + "; ".join(str(e) for e in errors), provider=self.provider,
+        failure = LLMError("All providers failed: " + "; ".join(str(e) for e in errors), provider=self.provider,
                        retryable=True, retry_after=min(waits) if all(w is not None for w in waits) else None,
                        daily=all(e.daily for e in errors))
+        failure.failed = _tried(errors)
+        raise failure

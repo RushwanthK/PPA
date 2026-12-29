@@ -17,9 +17,10 @@ import re
 from datetime import date, datetime
 from typing import Any
 
-from .tools import MATCHING, DataBlock
+from .tools import ACCOUNT_WORDS, MATCHING, DataBlock
 
 MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
+NAMES_IN_ANSWER = 5     # names listed in the sentence; the table under it has them all
 SMALL_LIST = 3          # a query listing at most this many rows is a "latest / first / largest" question
 TYPE_WORDS = {"expense": "expense", "income": "income", "payment": "card bill payment"}
 
@@ -53,6 +54,12 @@ def nice_date(value: Any) -> str:
 
 
 def period(meta: dict) -> str:
+    """'all time', or 'all time, bank accounts only' when only one kind of account was searched."""
+    only = ACCOUNT_WORDS.get(meta.get("account_kind") or "")
+    return _dates(meta) + (f", {only} only" if only else "")
+
+
+def _dates(meta: dict) -> str:
     start, end = meta.get("start_date"), meta.get("end_date")
     if start and end:
         return f"{nice_date(start)} to {nice_date(end)}"
@@ -162,11 +169,26 @@ def _picked(block: DataBlock) -> list[str]:
     what = searched(src)
     among = f"{_count(f['rows_considered_count'])}{' matching ' + what if what else ''} ({period(src)})"
     out = []
+    moved = f.get("left_out_money_movement_count")
+    left_out = (f"Also left out: {_count(moved)} that move money between your own accounts, pay card bills or "
+                f"invest ({inr(f['left_out_money_movement_total'])}).") if moved else ""
     if not f["picked_count"]:
         out.append(f"None of the {among} looked like {label}.")
-        return out
+        return out + ([left_out] if left_out else [])
     out.append(f"{head}: {f['picked_count']} of the {among}.")
-    if f.get("not_counted_count"):
+    if "picked_names" in f:
+        # Picked from names (Dec 28): say which, so a wrong pick is easy to see.
+        table = block.tables[0]
+        name, count = table.columns.index("name"), table.columns.index("count")
+        top = sorted(table.rows, key=lambda r: -r[count])[:NAMES_IN_ANSWER]
+        more = f["picked_names"] - len(top)
+        out.append("Counted: " + ", ".join(f"{r[name]}" + (f" ×{r[count]}" if r[count] > 1 else "") for r in top)
+                   + (f" and {_count(more, 'more name')}" if more else "") + ".")
+        if f["not_counted_names"]:
+            out.append(f"Not counted: {_count(f['not_counted_count'], 'other transaction')}, listed below by name.")
+        if left_out:
+            out.append(left_out)
+    elif f.get("not_counted_count"):
         out.append(f"Not counted: {_count(f['not_counted_count'])} ({inr(f['not_counted_total'])}), listed below.")
     return out
 

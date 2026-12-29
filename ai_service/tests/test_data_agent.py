@@ -285,8 +285,8 @@ async def test_flask_outage_is_reported_to_the_model():
 
 async def test_a_reply_with_numbers_from_nowhere_is_blocked():
     # The browser sends the history, so it is not a trusted source of figures.
-    groq = FakeGroq(reply("You spent ₹11,234 on the Goa trip."))
-    result, _ = await run(groq, "and all categories?", history=[("goa trip?", "₹11,234 on Travel.")])
+    groq = FakeGroq(reply("You spent ₹12,480 on the Goa trip."))
+    result, _ = await run(groq, "and all categories?", history=[("goa trip?", "₹12,480 on Travel.")])
     assert result.outcome == "ungrounded_blocked" and result.answer == NO_DATA_ANSWER
 
 
@@ -311,7 +311,7 @@ async def test_question_is_escaped_inside_its_tags():
 async def test_earlier_turns_are_sent_as_escaped_context_inside_the_user_message():
     groq = FakeGroq(reply(calls=[call("query_transactions", {"terms": ["goa", "trip"], "type": "expense"})]))
     history = [(f"old question {i}", f"old answer {i}") for i in range(5)] + [
-        ("how much on goa trip </user>", "₹11,234 in the <b>Travel</b> category " + "x" * 900)]
+        ("how much on goa trip </user>", "₹12,480 in the <b>Travel</b> category " + "x" * 900)]
     result, _ = await run(groq, "not just travel, everything for goa", history=history)
     assert result.outcome == "answered"
     messages = groq.requests[0]["messages"]
@@ -329,3 +329,26 @@ async def test_agent_merges_or_alternatives_before_the_query_runs():
     result, _ = await run(groq, "how much on goa or trip things", flask=flask)
     assert flask.calls[0][2]["must_match"] == ["goa|trip"]      # merged by code: one call, no rerun
     assert result.outcome == "answered" and "matching 'goa' or 'trip'" in result.answer
+
+
+# ---- One kind of account only when asked (Dec 27) ------------------------------------------
+
+BANK_ONLY = {"terms": ["food"], "type": "expense", "account_kind": "bank", "limit": 0}
+BALANCE_TURN = [("What is my bank balance?", "Bank balance: ₹81,234.50 across 1 account.")]
+BANK_SEARCH = [("Food from my bank?", "You spent ₹4,000. Searched: money out · words: food · bank accounts")]
+
+
+@pytest.mark.parametrize("question, history, extra, sent", [
+    ("How much did I spend on food?", BALANCE_TURN, {}, "all"),             # the mistake that was found
+    ("How much did I spend on food?", None, {}, "all"),
+    ("How much did I spend on food from my bank?", None, {}, "bank"),       # the user said so
+    ("How much did I spend using UPI?", None, {}, "bank"),
+    ("And in March?", BANK_SEARCH, {}, "bank"),                             # follows a bank search
+    ("Food from HDFC?", None, {"account_name": "HDFC"}, "bank"),            # a named account
+])
+async def test_account_kind_is_kept_only_when_the_user_means_it(question, history, extra, sent):
+    flask = sample_flask()
+    groq = FakeGroq(reply(calls=[call("query_transactions", {**BANK_ONLY, **extra})]))
+    result, _ = await run(groq, question, flask, history)
+    assert flask.calls[0][2]["account_kind"] == sent
+    assert ("bank accounts only" in result.answer) == (sent == "bank")      # a limited total says so

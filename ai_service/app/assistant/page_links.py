@@ -29,6 +29,8 @@ PAGE_OF_DOC = {
 # Section (last part of the heading) -> action. Sections not listed link to the page itself.
 SECTION_ACTIONS = {
     ("ppa/02-banks.md", "Adding a bank"): "bank.add",
+    ("ppa/02-banks.md", "Adding money to a bank"): "bank.add_transaction",
+    ("ppa/02-banks.md", "Taking money out of a bank"): "bank.add_transaction",
     ("ppa/02-banks.md", "Recording transactions"): "bank.add_transaction",
     ("ppa/02-banks.md", "Viewing and filtering history"): "bank.view_transactions",
     ("ppa/02-banks.md", "Downloading transactions"): "bank.view_transactions",

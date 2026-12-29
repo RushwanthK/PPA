@@ -85,6 +85,14 @@ class Settings(BaseSettings):
     # rate-limit table; recorded in AI_AND_RAG.md). With the caps off, the panel's "% left"
     # is measured against this, across all users.
     groq_daily_tokens: int = Field(200000, ge=1000, alias="GROQ_FREE_DAILY_TOKENS")
+    # Groq cut this from 1,000 in December 2026, so it now runs out before the tokens do.
+    groq_daily_requests: int = Field(100, ge=1, alias="GROQ_FREE_DAILY_REQUESTS")
+
+    # ---- AI Insights (Dec 27): where to send a trace of each question (insights_service/).
+    # Both must be set, otherwise no trace is collected. Local only for now: leave both unset
+    # in production.
+    insights_url: str = Field("", alias="INSIGHTS_URL")
+    insights_service_key: SecretStr | None = Field(None, alias="INSIGHTS_SERVICE_KEY")
 
     @property
     def cors_origin_list(self) -> list[str]:

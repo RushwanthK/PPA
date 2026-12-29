@@ -8,6 +8,10 @@ Metrics (per question, the "hit" is the first retrieved chunk from an expected d
 - hit@k: an expected document is anywhere in the top k
 - MRR (mean reciprocal rank): average of 1 / position of the first hit (0 if none)
 
+A case may also name the "sections" that hold the answer. Then only those count: the right
+file is not enough (Dec 28: "How to add money to a bank?" got "Adding a bank", from the right
+file, and the assistant could not answer).
+
 Token control: all questions are embedded in ONE batched API call and the vectors are
 reused for every mode, so a full evaluation costs a single embedding request.
 """
@@ -32,6 +36,7 @@ EVAL_FILE = SERVICE_DIR / "eval" / "retrieval_set.jsonl"
 class EvalCase:
     question: str
     expected: tuple[str, ...]
+    sections: tuple[str, ...] = ()   # last part of the heading; empty = any section of the document
 
 
 @dataclass
@@ -48,7 +53,7 @@ def load_cases(path: Path = EVAL_FILE) -> list[EvalCase]:
     for line in path.read_text(encoding="utf-8").splitlines():
         if line.strip():
             row = json.loads(line)
-            cases.append(EvalCase(row["question"], tuple(row["expected"])))
+            cases.append(EvalCase(row["question"], tuple(row["expected"]), tuple(row.get("sections", ()))))
     return cases
 
 
@@ -80,7 +85,11 @@ async def evaluate(pool: asyncpg.Pool, embedder: Embedder, cases: list[EvalCase]
                                     query_vector=vectors[i] if vectors else None,
                                     keyword_weight=keyword_weight)
             sources = [c.source_path for c in chunks]
-            pos = first_hit_position(sources, case.expected)
+            if case.sections:
+                sources = [f"{c.source_path} > {c.heading.rpartition(' > ')[2]}" for c in chunks]
+                pos = first_hit_position(sources, tuple(f"{e} > {s}" for e in case.expected for s in case.sections))
+            else:
+                pos = first_hit_position(sources, case.expected)
             positions.append(pos)
             if pos != 1:
                 misses.append({"question": case.question, "expected": list(case.expected),

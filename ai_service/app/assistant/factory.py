@@ -15,6 +15,7 @@ from ..rag.embeddings import GeminiEmbedder
 from .data_agent import DataAgent
 from .flask_data import FlaskDataClient
 from .service import AssistantService
+from .trace import TraceSender
 
 log = logging.getLogger("ppa_ai.assistant")
 
@@ -61,4 +62,9 @@ async def build_assistant(settings: Settings, db: Database, http: httpx.AsyncCli
                                max_tokens=settings.answer_max_tokens, fallback=gemini)
     else:
         log.warning("My-data mode disabled: it needs GROQ_API_KEY")
-    return AssistantService(db.pool, embedder, chat, settings, data_agent=data_agent)
+    # AI Insights: traces are collected only when both settings are present (local for now).
+    tracer = None
+    if settings.insights_url and _secret(settings.insights_service_key):
+        tracer = TraceSender(settings.insights_url, _secret(settings.insights_service_key), http)
+        log.info("AI Insights traces are on")
+    return AssistantService(db.pool, embedder, chat, settings, data_agent=data_agent, tracer=tracer)

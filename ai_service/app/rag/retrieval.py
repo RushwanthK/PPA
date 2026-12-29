@@ -97,6 +97,7 @@ async def retrieve(
     mode: Mode = "hybrid",
     query_vector: list[float] | None = None,
     keyword_weight: float = 1.0,
+    details: dict | None = None,   # filled with both result lists and the full ranking (AI Insights)
 ) -> list[RetrievedChunk]:
     query = query.strip()
     if not query:
@@ -126,7 +127,10 @@ async def retrieve(
     else:
         scores = {r["id"]: float(r["rank"]) for r in keyword_rows}
 
-    ranked = sorted(scores, key=lambda i: (-scores[i], i))[:top_k]
+    ranking = sorted(scores, key=lambda i: (-scores[i], i))
+    if details is not None:
+        details.update(vector=vector_rows, keyword=keyword_rows, ranking=[(rows[i], scores[i]) for i in ranking])
+    ranked = ranking[:top_k]
     return [
         RetrievedChunk(
             chunk_id=i,

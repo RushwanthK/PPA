@@ -1,0 +1,170 @@
+{
+  "about": "Made-up transactions and questions with known answers, for My data mode. Not anyone's real data. Run: python -m app.assistant.evaluate_data",
+  "ledger": [
+    ["2026-01-02", 212.5, "Food/Drinks", "Zomato"],
+    ["2026-01-03", 60, "Food/Drinks", "Golgappa"],
+    ["2026-01-04", 640, "House", "Blinkit groceries"],
+    ["2026-01-05", 180, "Travel", "Ola to station"],
+    ["2026-01-06", 90, "Food/Drinks", "Idli vada"],
+    ["2026-01-07", 250, "Self care", "Haircut"],
+    ["2026-01-08", 649, "Entertainment", "Netflix"],
+    ["2026-01-09", 119, "Entertainment", "Spotify"],
+    ["2026-01-10", 1450, "Food/Drinks", "Brick Oven dinner"],
+    ["2026-01-11", 265, "Food/Drinks", "Swiggy"],
+    ["2026-01-12", 75, "Travel", "Rapido to office"],
+    ["2026-01-13", 2400, "Shopping", "Saree for amma"],
+    ["2026-01-14", 340, "House", "Kirana store"],
+    ["2026-01-15", 700, "Misc", "Dr Rao consultation"],
+    ["2026-01-16", 186, "Misc", "Apollo tablets"],
+    ["2026-01-17", 233, "Food/Drinks", "Office lunch"],
+    ["2026-01-18", 1000, "Travel", "Petrol"],
+    ["2026-01-19", 174, "Food/Drinks", "zomato "],
+    ["2026-01-20", 85, "Food/Drinks", "Shawarma"],
+    ["2026-01-21", 500, "Travel", "Metro card recharge"],
+    ["2026-01-22", 799, "Shopping", "Tshirt myntra"],
+    ["2026-01-23", 410, "House", "Zepto - vegetables"],
+    ["2026-01-24", 1299, "Shopping", "Headphones amazon"],
+    ["2026-01-25", 155, "Food/Drinks", "Masala dosa"],
+    ["2026-01-26", 30, "Food/Drinks", "Chips"],
+    ["2026-01-28", 408, "Food/Drinks", "Zomato - friends"],
+    ["2026-01-31", 120, "Travel", "Auto to office"],
+    ["2026-02-01", 95, "Food/Drinks", "Gobi manchuri"],
+    ["2026-02-02", 1800, "Shopping", "Watch for dad birthday"],
+    ["2026-02-04", 301, "Food/Drinks", "Swiggy"],
+    ["2026-02-05", 270, "Self care", "Haircut"],
+    ["2026-02-06", 649, "Entertainment", "Netflix"],
+    ["2026-02-07", 119, "Entertainment", "Spotify"],
+    ["2026-02-08", 220, "Travel", "Uber to airport"],
+    ["2026-02-09", 60, "Food/Drinks", "Golgappa"],
+    ["2026-02-10", 450, "Misc", "Blood test"],
+    ["2026-02-11", 105, "Food/Drinks", "Kathi rolls"],
+    ["2026-02-12", 890, "House", "Blinkit groceries"],
+    ["2026-02-13", 233, "Food/Drinks", "Office lunch"],
+    ["2026-02-14", 1000, "Travel", "Petrol"],
+    ["2026-02-15", 560, "Food/Drinks", "Cake from bakery"],
+    ["2026-02-17", 449, "Food/Drinks", "Zomato"],
+    ["2026-02-18", 35, "Food/Drinks", "Sweet corn"],
+    ["2026-02-20", 280, "House", "Kirana store"],
+    ["2026-02-22", 1500, "Shopping", "Shoes"],
+    ["2026-02-24", 155, "Food/Drinks", "Masala dosa"],
+    ["2026-02-26", 900, "House", "Cook salary"],
+    ["2026-02-27", 80, "Food/Drinks", "Tender coconut"]
+  ],
+  "cases": [
+    {
+      "id": "online-food-loose",
+      "question": "how much did i spend on online ordering food from jan 2026 to feb 2026? also please give me the rows",
+      "why": "The real failure of Dec 28: the model searched for the words, and 'food' matched the whole category.",
+      "expect": ["Zomato", "zomato ", "Zomato - friends", "Swiggy"],
+      "plan": {"terms": ["online", "food", "order", "delivery"], "type": "expense", "start_date": "2026-01-01", "end_date": "2026-02-28", "limit": 30},
+      "calls": 2
+    },
+    {
+      "id": "online-food",
+      "question": "What did I spend on food delivery apps in January and February 2026?",
+      "expect": ["Zomato", "zomato ", "Zomato - friends", "Swiggy"],
+      "plan": {"pick_kind": "food delivery apps", "terms": ["food", "zomato", "swiggy"], "type": "expense", "start_date": "2026-01-01", "end_date": "2026-02-28"},
+      "calls": 2
+    },
+    {
+      "id": "all-food",
+      "question": "How much did I spend on food in January and February 2026?",
+      "why": "A plain kind that has its own category must still take one call.",
+      "expect_category": "Food/Drinks",
+      "plan": {"terms": ["food", "dinner", "lunch", "snacks"], "type": "expense", "start_date": "2026-01-01", "end_date": "2026-02-28"},
+      "calls": 1
+    },
+    {
+      "id": "zomato-january",
+      "question": "How much did I spend on Zomato in January 2026?",
+      "expect": ["Zomato", "zomato ", "Zomato - friends"],
+      "until": "2026-01-31",
+      "plan": {"terms": ["zomato"], "type": "expense", "start_date": "2026-01-01", "end_date": "2026-01-31"},
+      "calls": 1
+    },
+    {
+      "id": "zomato-or-eatsure",
+      "question": "How much did I spend on Zomato or EatSure in 2026?",
+      "why": "EatSure matches nothing, so the names are read as well (one more call); the total must stay the same.",
+      "expect": ["Zomato", "zomato ", "Zomato - friends"],
+      "plan": {"terms": ["zomato", "eatsure"], "type": "expense", "start_date": "2026-01-01", "end_date": "2026-12-31"},
+      "calls": 2
+    },
+    {
+      "id": "gifts-family",
+      "question": "How much did I spend on gifts for my family in the first two months of 2026?",
+      "expect": ["Saree for amma", "Watch for dad birthday"],
+      "plan": {"pick_kind": "gifts for my family", "terms": ["gift", "family"], "type": "expense", "start_date": "2026-01-01", "end_date": "2026-02-28"},
+      "calls": 2
+    },
+    {
+      "id": "medical",
+      "question": "Total medical expenses in Jan and Feb 2026?",
+      "why": "No row or category says 'medical': only reading the names finds them.",
+      "expect": ["Dr Rao consultation", "Apollo tablets", "Blood test"],
+      "plan": {"pick_kind": "medical expenses", "terms": ["medical", "doctor", "pharmacy"], "type": "expense", "start_date": "2026-01-01", "end_date": "2026-02-28"},
+      "calls": 2
+    },
+    {
+      "id": "medical-loose",
+      "question": "Total medical expenses in Jan and Feb 2026?",
+      "why": "The real model's plan on Dec 28: words nobody wrote, so nothing was found.",
+      "expect": ["Dr Rao consultation", "Apollo tablets", "Blood test"],
+      "plan": {"terms": ["medical", "hospital", "clinic", "medicine", "health", "pharmacy"], "type": "expense", "start_date": "2026-01-01", "end_date": "2026-02-28"},
+      "calls": 2
+    },
+    {
+      "id": "cabs-totals-only",
+      "question": "How much did I spend on cabs, bike taxis and autos in Jan-Feb 2026?",
+      "why": "As cabs-loose, but the plan asks for totals without rows.",
+      "expect": ["Ola to station", "Rapido to office", "Auto to office", "Uber to airport"],
+      "plan": {"terms": ["cab", "cabs", "bike taxi", "bike taxis", "auto", "autos"], "type": "expense", "start_date": "2026-01-01", "end_date": "2026-02-28", "limit": 0},
+      "calls": 2
+    },
+    {
+      "id": "subscriptions",
+      "question": "How much went to subscriptions between 1 January and 28 February 2026?",
+      "expect": ["Netflix", "Spotify"],
+      "plan": {"pick_kind": "subscriptions", "terms": ["subscription", "netflix"], "type": "expense", "start_date": "2026-01-01", "end_date": "2026-02-28"},
+      "calls": 2
+    },
+    {
+      "id": "cabs",
+      "question": "How much did I spend on cabs, bike taxis and autos in Jan-Feb 2026?",
+      "why": "Same category as petrol and the metro card, which must be left out.",
+      "expect": ["Ola to station", "Rapido to office", "Auto to office", "Uber to airport"],
+      "plan": {"pick_kind": "cabs, bike taxis and autos", "terms": ["cab", "ola", "uber", "rapido", "auto"], "type": "expense", "start_date": "2026-01-01", "end_date": "2026-02-28"},
+      "calls": 2
+    },
+    {
+      "id": "cabs-loose",
+      "question": "How much did I spend on cabs, bike taxis and autos in Jan-Feb 2026?",
+      "why": "The real model's plan on Dec 28, before the fix: only 'auto' matched, 120 instead of 595.",
+      "expect": ["Ola to station", "Rapido to office", "Auto to office", "Uber to airport"],
+      "plan": {"terms": ["cab", "cabs", "taxi", "bike taxi", "auto", "autos"], "type": "expense", "start_date": "2026-01-01", "end_date": "2026-02-28"},
+      "calls": 2
+    },
+    {
+      "id": "grocery-apps",
+      "question": "What did I spend on groceries ordered through apps in Jan and Feb 2026?",
+      "expect": ["Blinkit groceries", "Zepto - vegetables"],
+      "plan": {"pick_kind": "groceries ordered through apps", "terms": ["groceries", "blinkit", "zepto"], "type": "expense", "start_date": "2026-01-01", "end_date": "2026-02-28"},
+      "calls": 2
+    },
+    {
+      "id": "nothing-fits",
+      "question": "How much did I spend on my pet in January and February 2026?",
+      "why": "The right answer is zero, not a guess.",
+      "expect": [],
+      "plan": {"pick_kind": "pet care", "terms": ["pet", "vet"], "type": "expense", "start_date": "2026-01-01", "end_date": "2026-02-28"},
+      "calls": 2
+    },
+    {
+      "id": "last-haircut",
+      "question": "When was my last haircut and how much was it?",
+      "expect_top": ["2026-02-05", 270],
+      "plan": {"terms": ["haircut"], "type": "expense", "sort": "date_desc", "limit": 1},
+      "calls": 1
+    }
+  ]
+}

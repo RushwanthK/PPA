@@ -7,6 +7,9 @@ Since Nov 27 the model plans and code writes:
       | arguments validated, tool runs as the user via Flask GET endpoints
       | trip 2, only when needed: pick rows by meaning (the pick rules come with the list),
       |         or fix an invalid call, or retry a search that found nothing
+      |         (Dec 28: for a vague question about many rows, pick from the different names the
+      |         user wrote. If the model searched loosely and one of the user's own words matched
+      |         nothing, code switches to this step itself: tools.ignored_kind)
       | code writes the answer from the results (answer_writer.py): no writing trip
       v
     answer + the tables it was based on (shown to the user, so they can check)
@@ -32,13 +35,13 @@ from ..llm.groq import GroqChatModel, ToolChatResult
 from .answer_writer import write_answer
 from .flask_data import DataUnavailable, FlaskDataClient
 from .numbers import unverified_numbers
-from .tools import (TOOL_SCHEMAS, TOOLS, DataBlock, PickError, QueryArgs, ToolInputError, add_up_picked,
-                    merge_or_alternatives, parse_call)
+from .tools import (TOOL_SCHEMAS, TOOLS, DataBlock, PickError, QueryArgs, ToolInputError, add_up_picked, can_pick,
+                    drop_unasked_account_kind, ignored_kind, last_search, merge_or_alternatives, parse_call)
 from .usage import AuditRecord
 
 log = logging.getLogger("ppa_ai.data_agent")
 
-DATA_PROMPT_VERSION = "2026-11-27.data.14"   # .14: savings accounts in the query tool
+DATA_PROMPT_VERSION = "2026-12-28.data.15"   # .15: vague kinds are picked from the user's own names
 # Earlier turns of the chat, sent by the browser so follow-ups like "not just 30 days, all
 # time" make sense. Nothing is stored on the server. They are context only: figures are
 # always fetched again, and numbers from them do not count as checked.
@@ -47,6 +50,7 @@ HISTORY_ANSWER_CHARS = 800   # the browser sends the answer (up to 450) plus its
 NOT_MY_DATA_MARKER = "NOT_MY_DATA"
 MAX_TRIPS = 3          # model calls per question. Trips are only for choosing tools: code writes the answer.
 MAX_TOOL_CALLS = 3     # tool calls per question, across trips
+NAME_PICK_TOKENS = 1200   # output limit when picking names: up to 200 numbers, plus the model's thinking
 # Groq's per-minute token limit (8,000 for gpt-oss-120b on the free tier). Without a
 # fallback model, a short wait is retried once; with Gemini configured, Gemini takes the
 # trip at once instead (the owner ruled out waiting, Nov 27).
@@ -68,7 +72,8 @@ query_transactions:
 - Categories are informal: a merchant, person, trip or kind may be in the category or the description.
 - A named thing (place, trip, person, merchant): must_match its name, e.g. ["goa"]; for a person add the first 4 letters as an alternative. No general words like trip, travel or food.
 - "X or Y": ONE must_match entry "x|y", e.g. ["shree|shreya"].
-- A general kind of spending alone ("food", "travel"): terms with up to 6 synonyms.
+- A broad kind that is likely a category ("food", "travel"): terms with up to 6 synonyms.
+- Any other kind, which the user may have written as shop, brand or people's names ("online food orders", "gifts for family", "cabs", "health"): pick_kind = the kind in the user's words, terms = broad words and brand names it may be written as. You will then pick from the names the user wrote.
 - A kind inside a named thing ("travel in the Goa trip", "gifts for Shree"): must_match the name, no words for the kind, pick_kind = the kind. You will then pick rows.
 - No period given: no dates (all time). "This month", "January 2026": start_date and end_date.
 - Spent, paid, sent to someone = expense. Received, got, sent me, refund = income.
@@ -132,6 +137,8 @@ class DataAgent:
             {"role": "user", "content": f"{context}\n{format_history(history)}"
                                         f"<question>\n{escape(question, quote=False)}\n</question>"},
         ]
+        audit.trace.history((history or [])[-MAX_HISTORY_TURNS:], HISTORY_ANSWER_CHARS)
+        earlier_search = last_search((history or [])[-MAX_HISTORY_TURNS:])
         blocks: list[DataBlock] = []
         calls = 0
         pick_note: str | None = None
@@ -151,7 +158,9 @@ class DataAgent:
         offer, choice, purpose = TOOL_SCHEMAS, "auto", "plan"
         for trip in range(1, MAX_TRIPS + 1):
             try:
-                reply = await self._chat(messages, offer, choice, audit, trip, purpose)
+                names = purpose == "pick" and bool(_pending_pick(blocks).facts.get("all_names_listed"))
+                reply = await self._chat(messages, offer, choice, audit, trip, purpose,
+                                         max(self.max_tokens, NAME_PICK_TOKENS) if names else self.max_tokens)
             except LLMError as exc:
                 log.warning("No model could take a my-data trip", extra={"error_type": type(exc).__name__,
                                                                          "status_code": exc.status, "daily": exc.daily})
@@ -168,14 +177,18 @@ class DataAgent:
             errors = 0
             before = len(blocks)
             for call in reply.tool_calls:
+                started, have = time.perf_counter(), len(blocks)
                 # Every tool call needs a reply message, even the ones we refuse.
                 if calls >= MAX_TOOL_CALLS:
                     content: str | dict = {"error": "tool call limit reached"}
                 else:
                     calls += 1
-                    content = await self._run(call.name, call.arguments, token, audit, blocks, question)
+                    content = await self._run(call.name, call.arguments, token, audit, blocks, question,
+                                              earlier_search)
                 if isinstance(content, dict) and "error" in content:
                     errors += 1
+                audit.trace.tool(call.name, call.arguments, content, blocks[-1] if len(blocks) > have else None,
+                                 question, earlier_search, int((time.perf_counter() - started) * 1000))
                 messages.append({"role": "tool", "tool_call_id": call.id,
                                  "content": content if isinstance(content, str) else json.dumps(content)})
             for block in blocks[before:]:
@@ -187,7 +200,7 @@ class DataAgent:
                 break
             pending = _pending_pick(blocks)
             new = blocks[before:]
-            if pending is not None and pending.facts.get("all_rows_listed"):
+            if pending is not None and can_pick(pending):
                 offer, choice, purpose = PICK_ONLY, "required", "pick"
             elif pending is not None:
                 offer, choice, purpose = QUERY_ONLY, "auto", "narrow"      # too many rows to pick from
@@ -222,7 +235,7 @@ class DataAgent:
         return note
 
     async def _chat(self, messages: list[dict], tools: list[dict], choice: str, audit: AuditRecord,
-                    trip: int, purpose: str) -> ToolChatResult:
+                    trip: int, purpose: str, max_tokens: int) -> ToolChatResult:
         """One trip: Groq first; on any failure the same trip goes to Gemini (if configured)."""
         models = [self.groq] + ([self.fallback] if self.fallback else [])
         last: LLMError | None = None
@@ -230,13 +243,14 @@ class DataAgent:
             for attempt in (1, 2):
                 started = time.perf_counter()
                 try:
-                    reply = await model.chat(messages, max_tokens=self.max_tokens, temperature=0.1,
+                    reply = await model.chat(messages, max_tokens=max_tokens, temperature=0.1,
                                              tools=tools, tool_choice=choice)
                 except LLMError as exc:
                     last = exc
                     audit.trips.append({"trip": trip, "purpose": purpose, "provider": model.provider,
                                         "ok": False, "status": exc.status,
                                         "ms": int((time.perf_counter() - started) * 1000)})
+                    audit.trace.trip(audit.trips[-1], messages, tools)
                     if attempt == 1 and exc.status == 400 and "tool call validation failed" in str(exc).lower():
                         # Groq checks the model's tool call against our schema and fails the whole
                         # request if it does not fit. The model is not deterministic: ask again once.
@@ -256,6 +270,7 @@ class DataAgent:
                 audit.trips.append({"trip": trip, "purpose": purpose, "provider": reply.provider,
                                     "in": reply.input_tokens, "out": reply.output_tokens,
                                     "ms": reply.latency_ms, "ok": True})
+                audit.trace.trip(audit.trips[-1], messages, tools, reply)
                 audit.provider, audit.model = reply.provider, reply.model
                 audit.input_tokens += reply.input_tokens
                 audit.output_tokens += reply.output_tokens
@@ -265,7 +280,7 @@ class DataAgent:
         raise last
 
     async def _run(self, name: str, arguments: str, token: str, audit: AuditRecord,
-                   blocks: list[DataBlock], question: str = "") -> str | dict:
+                   blocks: list[DataBlock], question: str = "", earlier_search: str = "") -> str | dict:
         started = time.perf_counter()
         try:
             tool, args = parse_call(name, arguments)
@@ -277,11 +292,19 @@ class DataAgent:
         audit.tools.append(tool.name)
         if isinstance(args, QueryArgs):
             args = merge_or_alternatives(question, args)    # the user's "or" is OR, whatever the model sent
+            args = drop_unasked_account_kind(question, earlier_search, args)
+            if args.terms and args.limit == 0 and args.group_by == "none":
+                args = args.model_copy(update={"limit": 10})    # ignored_kind needs to see some rows
         try:
             if tool.run is None:            # add_up_transactions: works on rows already fetched
                 block = add_up_picked(blocks, args)
             else:
                 block = await tool.run(self.flask, token, args)
+                if isinstance(args, QueryArgs) and (kind := ignored_kind(question, args, block)):
+                    listing = await tool.run(self.flask, token, args.model_copy(update={"pick_kind": kind}))
+                    if can_pick(listing):
+                        listing.meta["switched"] = kind
+                        block = listing
         except DataUnavailable:
             return DATA_UNAVAILABLE
         except PickError as exc:

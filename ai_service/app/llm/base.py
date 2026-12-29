@@ -21,6 +21,8 @@ class LLMResult:
     output_tokens: int          # includes hidden reasoning/thinking tokens: they are billed too
     finish_reason: str          # "stop", "length", "content_filter", ...
     latency_ms: int
+    limits: dict | None = None       # what is left of the provider's limits, when it says
+    failed: tuple[dict, ...] = ()    # providers tried before this one: {provider, status}
 
 
 class LLMError(Exception):
@@ -35,6 +37,7 @@ class LLMError(Exception):
         self.retryable = retryable
         self.status = status
         self.retry_after = retry_after  # seconds the provider asked us to wait, if it said
+        self.failed: tuple[dict, ...] = ()  # each provider tried: {provider, status} (router.py)
         self.daily = daily              # a per-day limit was hit (it will not recover in a minute)
 
 

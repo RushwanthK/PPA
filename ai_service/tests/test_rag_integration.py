@@ -184,6 +184,17 @@ async def test_evaluation_runs_with_one_embedding_call(pool, knowledge):
     assert hybrid.hit_at_k == 1.0
 
 
+async def test_evaluation_can_ask_for_the_exact_section(pool, knowledge):
+    """The right file with the wrong section is a miss (Dec 28)."""
+    embedder = FakeEmbedder()
+    await ingest(pool, embedder, knowledge)
+    question, doc = "record a card payment", ("ppa/cards.md",)
+    section = (await retrieve(pool, embedder, question, top_k=1))[0].heading.rpartition(" > ")[2]
+    cases = [EvalCase(question, doc, (section,)), EvalCase(question, doc, ("No such section",))]
+    result = (await evaluate(pool, embedder, cases, top_k=3, modes=("hybrid",)))[0]
+    assert result.hit_at_1 == 0.5 and [m["position"] for m in result.misses] == [None]
+
+
 # ---- Pure functions ------------------------------------------------------------
 
 def test_reciprocal_rank_fusion_rewards_agreement():

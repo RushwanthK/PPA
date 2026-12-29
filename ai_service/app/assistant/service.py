@@ -27,13 +27,13 @@ import asyncpg
 
 from ..config import Settings
 from ..llm.base import ChatModel, LLMError, Message
-from ..rag.chunking import estimate_tokens
 from ..rag.embeddings import Embedder, EmbeddingError
 from ..rag.retrieval import RetrievedChunk, retrieve
 from . import guardrails as g
 from .page_links import navigation_answer, navigation_request, page_links
 from .prompts import INSUFFICIENT_MARKER, PROMPT_VERSION, SYSTEM_PROMPT, build_user_message
 from .quota_clock import seconds_until_reset
+from .trace import Trace, TraceSender, context_cost
 from .usage import AuditRecord, PerMinuteLimiter, UsageStore, write_audit
 
 if TYPE_CHECKING:
@@ -95,7 +95,7 @@ def fit_to_budget(chunks: list[RetrievedChunk], max_tokens: int) -> list[Retriev
     """Keep chunks in rank order until the context budget is used. Always keep the best one."""
     kept, used = [], 0
     for c in chunks:
-        cost = estimate_tokens(c.heading + c.content) + 20  # + tag overhead
+        cost = context_cost(c.heading, c.content)
         if kept and used + cost > max_tokens:
             break
         kept.append(c)
@@ -144,7 +144,7 @@ def verify_citations(text: str, chunks: list[RetrievedChunk]) -> tuple[str, list
 class AssistantService:
     def __init__(self, pool: asyncpg.Pool, embedder: Embedder, chat: ChatModel, settings: Settings,
                  *, usage: UsageStore | None = None, per_minute: PerMinuteLimiter | None = None,
-                 data_agent: "DataAgent | None" = None):
+                 data_agent: "DataAgent | None" = None, tracer: TraceSender | None = None):
         self.pool = pool
         self.embedder = embedder
         self.chat = chat
@@ -152,9 +152,11 @@ class AssistantService:
         self.usage = usage or UsageStore(pool, daily_requests=settings.daily_request_limit,
                                          daily_tokens=settings.daily_token_limit,
                                          enforce=settings.limits_enabled,
-                                         provider_daily_tokens=settings.groq_daily_tokens)
+                                         provider_daily_tokens=settings.groq_daily_tokens,
+                                         provider_daily_requests=settings.groq_daily_requests)
         self.per_minute = per_minute or PerMinuteLimiter(settings.requests_per_minute)
         self.data_agent = data_agent
+        self.tracer = tracer          # AI Insights; None = no traces
 
     async def ask(self, user_id: int, raw_question: str, category: str | None = None, *,
                   mode: Mode = "help", token: str | None = None,
@@ -167,14 +169,21 @@ class AssistantService:
         reservation = await self.usage.reserve(user_id)
 
         audit = AuditRecord(user_id=user_id, outcome="error", question=question, latency_ms=0,
-                            prompt_version=PROMPT_VERSION, mode=mode)
+                            prompt_version=PROMPT_VERSION, mode=mode, trace=Trace(self.tracer is not None))
+        trace, result = audit.trace, None
+        trace.set(quota={"requests_used": reservation.requests_used, "requests_limit": self.usage.daily_requests,
+                         "tokens_used_before": reservation.tokens_used, "tokens_limit": self.usage.daily_tokens,
+                         "enforced": self.usage.enforce}, category=category)
+        trace.stage("Daily quota", "passed", f"question {reservation.requests_used} today")
         try:
             refusal = self._precheck(question, audit)
+            trace.stage("Guardrails", "passed" if refusal is None else "stopped", audit.outcome if refusal else "nothing to refuse")
             if refusal is not None:
                 result = refusal
             elif mode == "help" and (navigation := navigation_request(question)):
                 # "Can you provide a link to the dashboard page?": no search, no model, no tokens.
                 audit.outcome = "navigation"
+                trace.stage("Page link", "stopped", "answered by code, no search or model call")
                 result = AskResult(navigation_answer(navigation), "navigation", links=navigation)
             elif mode == "my_data":
                 if self.data_agent is None or not token:
@@ -197,6 +206,9 @@ class AssistantService:
                 # Bookkeeping must not turn an answered question into an error.
                 log.exception("Failed to record usage/audit")
             log_request(audit)
+            if self.tracer is not None:
+                trace.finish(audit, result)
+                self.tracer.send(trace, audit, self.usage, self.settings)
         return result
 
     def _clean_history(self, history: list[tuple[str, str]] | None) -> list[tuple[str, str]]:
@@ -228,21 +240,29 @@ class AssistantService:
 
     async def _answer(self, question: str, category: str | None, audit: AuditRecord) -> AskResult:
         # 3. Retrieval, and the relevance gate (zero LLM tokens when nothing is relevant).
+        details: dict = {}
         try:
             chunks = await retrieve(self.pool, self.embedder, question, top_k=self.settings.retrieval_top_k,
-                                    category=category, keyword_weight=self.settings.keyword_weight)
+                                    category=category, keyword_weight=self.settings.keyword_weight,
+                                    details=details)
         except EmbeddingError as exc:
             log.warning("Query embedding failed: %s", exc)
+            audit.trace.stage("Search", "failed", "the question could not be embedded")
             raise AssistantUnavailable(_wait_for(exc)) from exc
         top_similarity = max((c.vector_similarity or 0.0 for c in chunks), default=0.0)
         audit.top_similarity = top_similarity
-        if not chunks or top_similarity < self.settings.min_relevance:
+        relevant = bool(chunks) and top_similarity >= self.settings.min_relevance
+        audit.trace.stage("Search", "passed", f"{len(chunks)} chunks kept")
+        audit.trace.retrieval(details, self.settings.retrieval_top_k)
+        audit.trace.gate(top_similarity, self.settings.min_relevance, relevant)
+        if not relevant:
             audit.outcome = "insufficient_context"
             return AskResult(g.INSUFFICIENT, "insufficient_context")
 
         # 4. Context budget.
         chunks = fit_to_budget(chunks, self.settings.context_max_tokens)
         audit.sources = [c.source_path for c in chunks]
+        audit.trace.context(chunks, self.settings.context_max_tokens)
 
         # 5. Generation.
         messages = [Message("system", SYSTEM_PROMPT), Message("user", build_user_message(question, chunks))]
@@ -250,7 +270,12 @@ class AssistantService:
             llm = await self.chat.complete(messages, max_tokens=self.settings.answer_max_tokens, temperature=0.2)
         except LLMError as exc:
             log.warning("All providers failed: %s", exc)
+            self._record_failed(audit, messages, exc.failed or ({"provider": exc.provider, "status": exc.status},))
             raise AssistantUnavailable(_wait_for(exc)) from exc
+        self._record_failed(audit, messages, llm.failed)
+        audit.trips.append({"trip": 1, "purpose": "answer", "provider": llm.provider, "in": llm.input_tokens,
+                            "out": llm.output_tokens, "ms": llm.latency_ms, "ok": True})
+        audit.trace.trip(audit.trips[-1], messages, reply=llm)
         audit.provider, audit.model = llm.provider, llm.model
         audit.finish_reason = llm.finish_reason
         audit.input_tokens, audit.output_tokens = llm.input_tokens, llm.output_tokens
@@ -261,22 +286,33 @@ class AssistantService:
         # 6. Verify before returning anything.
         if not llm.text or INSUFFICIENT_MARKER in llm.text:
             audit.outcome = "insufficient_context"
+            audit.trace.stage("Check answer", "stopped", "the model said the sources do not answer it")
             return AskResult(g.INSUFFICIENT, "insufficient_context", **base)
         answer, citations = verify_citations(llm.text, chunks)
         if not citations:
             # The model answered without pointing at any source: treat as ungrounded.
             log.warning("Blocked an answer without valid citations (finish=%s)", llm.finish_reason)
             audit.outcome = "ungrounded_blocked"
+            audit.trace.stage("Check answer", "stopped", "no valid citation, so the answer was blocked")
             return AskResult(g.INSUFFICIENT, "ungrounded_blocked", **base)
 
         uses_finance = any(c.source_path.startswith("finance/") for c in citations)
         audit.outcome = "answered"
+        audit.trace.stage("Check answer", "passed", "cited " + ", ".join(c.id for c in citations))
         audit.sources = [c.source_path for c in citations]
         # The provider stopped at ANSWER_MAX_TOKENS: the answer is real but may be incomplete.
         notice = g.TRUNCATED_NOTICE if llm.finish_reason == "length" else None
         return AskResult(answer, "answered", citations,
                          disclaimer=g.FINANCE_DISCLAIMER if uses_finance else None, notice=notice,
                          links=page_links(question, citations), **base)
+
+    @staticmethod
+    def _record_failed(audit: AuditRecord, messages: list[Message], failed: tuple[dict, ...]) -> None:
+        """Providers that could not take the call, so a fallback to Gemini is visible."""
+        for f in failed:
+            audit.trips.append({"trip": 1, "purpose": "answer", "provider": f["provider"], "ok": False,
+                                "status": f["status"]})
+            audit.trace.trip(audit.trips[-1], messages)
 
 
 def log_request(audit: AuditRecord) -> None:

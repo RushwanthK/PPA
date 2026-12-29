@@ -20,6 +20,14 @@ Click **Add Bank** and enter:
 
 Use **Edit Bank** to rename it. The balance is not edited directly. It changes only through transactions, so the history always explains the balance.
 
+## Adding money to a bank
+
+To add money to a bank, click **Add Transaction** on that bank, choose **Income** and enter the amount. The balance goes up by that amount. The balance cannot be typed in directly.
+
+## Taking money out of a bank
+
+To take money out of a bank, or record money you spent from it, click **Add Transaction** on that bank, choose **Expense** and enter the amount. The balance goes down by that amount. It cannot be more than the current balance.
+
 ## Recording transactions
 
 Each bank transaction is either:

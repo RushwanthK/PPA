@@ -18,6 +18,7 @@ from datetime import date
 import asyncpg
 
 from ..logging_setup import request_id_var
+from .trace import Trace
 from .quota_clock import format_ist, next_reset, quota_day, seconds_until_reset
 
 
@@ -34,14 +35,20 @@ class Reservation:
     tokens_used: int
 
 
+def _left_pct(used: int, limit: int) -> int:
+    return max(0, round(100 - used * 100 / limit)) if limit else 0
+
+
 class UsageStore:
     def __init__(self, pool: asyncpg.Pool, *, daily_requests: int, daily_tokens: int,
-                 enforce: bool = True, provider_daily_tokens: int = 200000):
+                 enforce: bool = True, provider_daily_tokens: int = 200000,
+                 provider_daily_requests: int = 100):
         self._pool = pool
         self.daily_requests = daily_requests
         self.daily_tokens = daily_tokens
         self.enforce = enforce                              # False: count, but never refuse
         self.provider_daily_tokens = provider_daily_tokens  # Groq's free daily tokens (whole account)
+        self.provider_daily_requests = provider_daily_requests
 
     async def reserve(self, user_id: int) -> Reservation:
         """Atomically count one request, or raise if today's limit is reached.
@@ -97,6 +104,16 @@ class UsageStore:
                 "SELECT COALESCE(SUM(input_tokens + output_tokens), 0) FROM ai.usage_daily WHERE day = $1",
                 quota_day(),
             )
+            groq_requests = 0
+            if not self.enforce:
+                # Groq's daily window is rolling, so count the last 24 hours, all users. Calls it
+                # turned away with 429 did not use the limit.
+                groq_requests = await conn.fetchval(
+                    """
+                    SELECT count(*) FROM ai.audit_log, jsonb_array_elements(trips) AS trip
+                    WHERE created_at > now() - interval '24 hours' AND trip->>'provider' = 'groq'
+                      AND trip->>'status' IS DISTINCT FROM '429'
+                    """)
         requests = row["requests"] if row else 0
         tokens = (row["input_tokens"] + row["output_tokens"]) if row else 0
         # The budget the user is really up against: PPA's own per-user cap when it is on;
@@ -105,6 +122,12 @@ class UsageStore:
             budget_used, budget, source = tokens, self.daily_tokens, "ppa_daily_cap"
         else:
             budget_used, budget, source = int(account_tokens), self.provider_daily_tokens, "groq_free_tier"
+        left_pct = _left_pct(budget_used, budget)
+        limited_by, budget_left_pct = "tokens", left_pct
+        if not self.enforce:
+            requests_left = _left_pct(groq_requests, self.provider_daily_requests)
+            if requests_left < left_pct:
+                limited_by, budget_left_pct = "requests", requests_left
         return {
             "requests_used": requests,
             "requests_limit": self.daily_requests,
@@ -114,9 +137,28 @@ class UsageStore:
             "limits_enforced": self.enforce,
             "token_budget": budget,
             "token_budget_used": budget_used,
-            "token_budget_left_pct": max(0, round(100 - budget_used * 100 / budget)) if budget else 0,
+            "token_budget_left_pct": left_pct,
             "token_budget_source": source,
+            "groq_requests_used": int(groq_requests),
+            "groq_requests_limit": self.provider_daily_requests,
+            "budget_left_pct": budget_left_pct,      # the smaller of tokens and Groq requests
+            "budget_limited_by": limited_by,
         }
+
+    async def history(self, user_id: int, days: int, limit: int = 1000) -> list[dict]:
+        """This user's questions, newest first: labels and counts only (no text is stored)."""
+        async with self._pool.acquire() as conn:
+            rows = await conn.fetch(
+                """
+                SELECT request_id, created_at, mode, outcome, provider, model, finish_reason, prompt_version,
+                       top_similarity, input_tokens, output_tokens, latency_ms, tools, trips
+                FROM ai.audit_log
+                WHERE user_id = $1 AND created_at >= now() - make_interval(days => $2)
+                ORDER BY created_at DESC LIMIT $3
+                """,
+                user_id, days, limit,
+            )
+        return [{**dict(r), "trips": json.loads(r["trips"])} for r in rows]
 
 
 @dataclass
@@ -138,6 +180,8 @@ class AuditRecord:
     # One entry per model call (Nov 27): purpose, provider, tokens, time, ok/status.
     trips: list[dict] = field(default_factory=list)
     request_id: str = field(default_factory=request_id_var.get)
+    # Details for the AI Insights page. Off by default, and never written to the database.
+    trace: Trace = field(default_factory=Trace, repr=False)
 
 
 async def write_audit(pool: asyncpg.Pool, record: AuditRecord) -> None:
