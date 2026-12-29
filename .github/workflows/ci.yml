@@ -138,3 +138,32 @@ jobs:
       # The image Render deploys: catches a broken Dockerfile or start script before a deploy.
       - name: Build AI service image
         run: docker build -t ppa-ai-service:ci .
+
+  # No database and no keys: Flask and the AI service are replaced by fakes in the tests.
+  insights-service:
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: ./insights_service
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install insights service dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Run insights service tests
+        run: pytest -q
+
+      # The same start command as on Render: catches a missing package or a bad app path.
+      - name: Start it as Render does
+        run: |
+          uvicorn app.main:create_app --factory --host 0.0.0.0 --port 8002 --no-access-log &
+          curl --fail --silent --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:8002/health/live

@@ -19,6 +19,7 @@ import './App.css';
 import ProfileDialog from './components/dialogs/ProfileDialog';
 import { useBackendStatus } from './services/backendStatus';
 import { wakeAssistant } from './services/assistantApi';
+import { isInsightsConfigured, wakeInsights } from './services/insightsApi';
 
 // Route-level code splitting:
 // pages are loaded only when the user navigates to them.
@@ -27,6 +28,8 @@ const Assets = lazy(() => import('./pages/Assets'));
 const Savings = lazy(() => import('./pages/savings'));
 const CreditCard = lazy(() => import('./pages/creditcard'));
 const Bank = lazy(() => import('./pages/bank'));
+// AI Insights (Dec 27): exists only when REACT_APP_INSIGHTS_API_URL is set (local for now).
+const Insights = lazy(() => import('./pages/Insights'));
 const LoginPage = lazy(() => import('./pages/LoginPage'));
 // PPA Assistant: on every signed-in page (Nov 27; it was on the dashboard only). Mounted once
 // in the app shell, so the conversation stays open while the user moves between pages, and
@@ -40,6 +43,7 @@ const NAV_LINKS = [
   { to: '/creditcard', label: 'Credit Cards' },
   { to: '/bank', label: 'Banks' },
 ];
+const INSIGHTS_LINK = { to: '/insights', label: 'AI Insights' };
 
 function PrivateRoute({ user, element }) {
   return user ? element : <Navigate to="/" replace />;
@@ -79,13 +83,14 @@ function AppContent() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
 
-  // Wake the AI service (Render free tier sleeps after 15 idle minutes) as soon as a user is
+  // Wake the AI and insights services (Render free tier sleeps after 15 idle minutes) as soon as a user is
   // signed in: after login, and after a page reload with a stored session. Runs once per
   // sign-in, in the background; failures are ignored (see wakeAssistant).
   const signedIn = Boolean(user);
   useEffect(() => {
     if (signedIn) {
       wakeAssistant();
+      wakeInsights();
     }
   }, [signedIn]);
 
@@ -222,7 +227,7 @@ function AppContent() {
             >
 
               <nav className="sidebar-nav" aria-label="Main navigation">
-                {NAV_LINKS.map(link => (
+                {(isInsightsConfigured() ? [...NAV_LINKS, INSIGHTS_LINK] : NAV_LINKS).map(link => (
                   <NavLink
                     key={link.to}
                     to={link.to}
@@ -316,6 +321,18 @@ function AppContent() {
                   />
                 }
               />
+
+              {isInsightsConfigured() && (
+                <Route
+                  path="/insights"
+                  element={
+                    <PrivateRoute
+                      user={user}
+                      element={<Insights />}
+                    />
+                  }
+                />
+              )}
 
               <Route
                 path="/users"

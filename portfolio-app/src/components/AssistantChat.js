@@ -300,6 +300,11 @@ export const usageLine = (usage, left) => {
   const resets = `resets ${formatResetTime(usage.resets_at)}`;
   const hasBudget = typeof usage.token_budget_left_pct === 'number' && usage.token_budget;
   if (usage.limits_enforced === false) {
+    // Whichever of Groq's free limits is closer to running out. Requests free up gradually
+    // over 24 hours, so there is no reset time to show for them.
+    if (usage.budget_limited_by === 'requests') {
+      return `${usage.requests_used} today · ${usage.budget_left_pct}% of Groq's free requests left`;
+    }
     return `${usage.requests_used} today · ${usage.token_budget_left_pct}% of Groq's free tokens left · ${resets}`;
   }
   const tokens = hasBudget ? ` · ${usage.token_budget_left_pct}% tokens left` : '';
@@ -308,7 +313,11 @@ export const usageLine = (usage, left) => {
 
 const usageTitle = usage => (usage.limits_enforced === false
   ? `Per-user daily limits are off (testing). ${usage.token_budget_used.toLocaleString('en-IN')} of ` +
-    `${usage.token_budget.toLocaleString('en-IN')} free Groq tokens used today, by all users.`
+    `${usage.token_budget.toLocaleString('en-IN')} free Groq tokens used today, by all users.` +
+    (usage.groq_requests_limit
+      ? ` ${usage.groq_requests_used} of ${usage.groq_requests_limit} free Groq requests used in the last 24 hours.` +
+        ' When either runs out, Gemini answers.'
+      : '')
   : 'Your daily assistant limit: questions and tokens');
 
 // ---- Component ------------------------------------------------------------------------

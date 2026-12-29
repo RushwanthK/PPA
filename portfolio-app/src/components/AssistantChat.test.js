@@ -272,9 +272,9 @@ describe('formatting helpers', () => {
 
   test('history answers end with the search they used', () => {
     const result = { data: [{ facts: { query: 'money out (expenses) · words: goa · all time (no date filter)' } }] };
-    const [turn] = buildHistory([{ from: 'bot', question: 'goa trip?', text: '₹39,893', mode: 'my_data', result }],
+    const [turn] = buildHistory([{ from: 'bot', question: 'goa trip?', text: '₹42,150', mode: 'my_data', result }],
       'my_data');
-    expect(turn.answer).toBe('₹39,893\nSearched: money out (expenses) · words: goa · all time (no date filter)');
+    expect(turn.answer).toBe('₹42,150\nSearched: money out (expenses) · words: goa · all time (no date filter)');
   });
 
   test('usage line: questions and token percentage, or the free tier when caps are off', () => {
@@ -285,6 +285,10 @@ describe('formatting helpers', () => {
     expect(usageLine(off, 0)).toBe("64 today · 15% of Groq's free tokens left · resets 1:30 PM IST");
     const old = { requests_used: 3, requests_limit: 50, resets_at: USAGE.resets_at };   // older service
     expect(usageLine(old, 47)).toBe('47 of 50 questions · resets 1:30 PM IST');
+
+    // Dec 27: Groq's 100 requests can run out first.
+    const requests = { ...off, budget_limited_by: 'requests', budget_left_pct: 4, groq_requests_used: 96, groq_requests_limit: 100 };
+    expect(usageLine(requests, 0)).toBe("64 today · 4% of Groq's free requests left");
   });
 
   test('reset time is shown in India time', () => {

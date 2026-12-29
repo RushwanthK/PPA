@@ -12,6 +12,7 @@ node_modules/
 venv/
 portfolio-app/venv/
 ai_service/.venv/
+insights_service/.venv/
 
 # IDE
 .vscode/
