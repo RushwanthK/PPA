@@ -153,6 +153,30 @@ Root `pytest.ini` now has `testpaths = tests`, so Flask's test run does not coll
 
 **Status:** an idea only; nothing is built yet. Build it only when the owner asks.
 
+**Update, December 27, 2026: built; pushed December 29, not deployed yet.** It is the **AI Insights** page (`/insights`), backed by a new microservice, `insights_service/` (FastAPI, port 8002).
+
+- All 8 metrics above are shown, for both modes, live (the page refreshes every 3 seconds). A **Usage** view adds totals per day, provider and purpose from `ai.audit_log`.
+- Details are kept in memory only (20 questions per user, 4 hours); nothing new is stored in a database.
+- Off unless configured, so production is unaffected.
+- Tests: AI service 404, insights service 28, frontend 254. Live check: 2 model calls and 1 embedding, 2,828 Groq tokens.
+- [ ] **Found with the page (not fixed):** after a question about a bank balance, "How much did I spend on food?" was searched in bank accounts only: ₹830 instead of ₹1,470 (test user). The model carried "bank" over from the earlier turn, and the written answer does not say the search was limited to bank accounts.
+  - Fixed the same day: code drops the limit unless the question or the search being followed up names that kind of account, and a limited answer now says so ("bank accounts only"). Live re-check: the model made the same mistake and the code corrected it to ₹1,470. AI service tests: 411.
+- **Owner's decision (December 27):** past question text is not saved. The page is for observing AI usage and showing interviewers how it is tracked and tuned.
+- **Groq cut its free tier** to 100 requests a day and 10 a minute (it was 1,000 and 30). Effects: `AI_AND_RAG.md`, "Groq's lower free limits".
+- [ ] The chat panel's "% left" counts only tokens, so it can show plenty left after Groq's 100 requests are used. Decide whether to count requests too.
+  - Done (December 27): with the per-user caps off, the panel shows whichever of Groq's daily tokens or requests is closer to running out. Tests: AI service 412, frontend 254.
+- **Vague questions in My data (December 28; pushed December 29, not deployed yet).** Found with the page: "online ordering food, Jan to Feb 2026" gave ₹13,420.50 (every food row) instead of ₹3,875.75 (Zomato and Swiggy). Now the model reads the user's own transaction names and picks the ones that fit; code adds them up. Details: `AI_AND_RAG.md`, "Vague questions: look first, then decide".
+- **AI Insights made ready to deploy (pushed December 29, not deployed yet).** Render's free services sleep, so: the browser wakes the insights service at login, the AI service waits up to 90 seconds to hand over a trace, and the page stops checking on logout or after 5 idle minutes. CI now tests `insights_service/`. Steps: `insights_service/README.md`, "Deploying".
+  - Tests: frontend 258, AI service 438, insights service 28, Flask 523 (Flask unchanged since that run).
+  - The repo is public, so most real rupee amounts in the docs were replaced with made-up ones that still add up.
+- **Help could not answer "How to add money to a bank?" (December 28; pushed December 29, not deployed yet).** The right section ranked 7th and only 5 are sent. Fixed in the notes, not by raising the limit: two short sections in `02-banks.md` (adding money, taking money out). Details: `AI_AND_RAG.md`, "A help question that ranked too low". Help test set: 50 questions, the right section or note is in the top 5 for all. AI service tests: 437.
+  - Test questions with known answers: `ai_service/eval/my_data_set.json` (15 questions, made-up data). Free run: 15 of 15. Live runs with the real model used 11 Groq calls on 4 questions (online food, all food, cabs, medical). Two failed at first and led to fixes; all 4 were right the last time they were asked.
+  - Tests: Flask 500, AI service 430.
+  - [ ] Ask the user when a question is unclear ("all food, or only app orders?"): agreed as the next step, not built.
+  - [ ] When a list is cut, say so in the answer ("30 of 52 rows listed"): suggested, not built.
+  - [ ] The local PostgreSQL session runs in India time, but the app stores UTC times. Locally, a second card transaction on the same day can be refused ("must be on or after the last transaction's date"), and evening entries can count for the next day. Check that production's session is UTC (`SHOW timezone;`).
+- [ ] Decide whether to deploy it.
+
 ### Optional, after the metrics dashboard: context compression (noted December 9, 2026)
 
 **When:** only **after** the RAG transparency dashboard is built, and only **if** it shows answers are inaccurate because of token limits or dropped context. This is completely optional, not a commitment.
@@ -171,7 +195,7 @@ With 1, 2 and 5 together, a 30-row pick list could plausibly shrink by about a t
 **Lossy options (bigger savings, with risk of losing something; only with testing against known answers):**
 
 7. **Code decides the obvious rows first:** rows with "petrol", "cab" or "parking" are counted as travel by code, and only unclear rows go to the model. Fewer tokens, and it could get past the 30-row pick cap. Risk: code rules can be wrong.
-8. **Group near-identical rows:** e.g. "water ×3 (₹100, ₹120, ₹100)" as one line. Small risk that rows that look alike don't belong together.
+8. **Group near-identical rows:** e.g. "water ×3 (₹80, ₹110, ₹80)" as one line. Small risk that rows that look alike don't belong together.
 9. **Help mode: summarise long notes, or send only the relevant sentences of a chunk.** Risk: a sentence that seemed irrelevant was the answer. Writing concise notes is the safer lever.
 10. **Compression by a smaller AI model** (e.g. LLMLingua). Not recommended for finance data: it can drop the very word or number that mattered.
 
@@ -297,6 +321,18 @@ Do not change financial calculations or timestamp behavior merely to make a test
 ## Phase 3B — Auth and API Security
 
 Audit findings (November 22, 2026) that started this work: no rate limiting, no forwarded-header handling, no request-size limit, no logout/revocation (tokens stayed valid for their full one-day lifetime), exception text returned in 500 replies, and CORS advertising credentials that the app does not use.
+
+### Tampered and simultaneous requests (December 28, 2026; pushed December 29, not deployed yet)
+
+Checked by sending requests the app's pages never send. Another user's accounts, exports and profile were refused; edited tokens were refused; client-sent balances were ignored. Three gaps were found and fixed, all limited to the sender's own account:
+
+* [x] Banks and cards saved `NaN` as a balance, limit or amount (`app/utils/input_checks.py`, `number()`)
+* [x] Simultaneous requests all read the old balance: 5 of 8 withdrawals of the same 5,000 were accepted. Bank, savings and asset routes that change a balance, or delete an account, now lock the row (`with_for_update`); cards already did
+* [x] A description over 200 characters or a category over 50 gave a 500; now a 400 that says the limit
+* [x] Tests: `tests/test_tampered_requests.py` (23; 22 failed before the fix)
+* [ ] Account names over 100 characters still give a 500
+* [ ] Bank, savings, card and asset names are unique across all users, not per user: two users cannot both have "HDFC", and the error reveals the name is taken (needs a migration)
+* [ ] After deploying, check production for old `NaN` values: `SELECT id FROM bank WHERE balance = 'NaN';` (the local database has none)
 
 ### Rate Limiting (Flask-Limiter)
 

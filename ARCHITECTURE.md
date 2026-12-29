@@ -578,6 +578,8 @@ Browser (React :3000, Dashboard → AssistantChat)
    │  Authorization: Bearer <same login token>     CORS: AI_CORS_ORIGINS, no cookies
    ├──► AI service :8001  POST /v1/ask {question, mode: help | my_data}, GET /v1/usage
    │        (Dec 9: also POST /v1/wake once at login, to start a sleeping Render instance early)
+   │        (Dec 27, local only: after each answer, POST /internal/traces to the insights service)
+   ├──► Insights service :8002  GET /v1/traces, GET /v1/usage (Dec 27, local only; see insights_service/README.md)
    │        └──► Flask GET /me (token check), Flask GET data endpoints (my_data), Groq
    └──► Flask :5000 (everything else, unchanged)
 ```
@@ -621,6 +623,7 @@ PostgreSQL ── totals per type · matches per word · excluded money movement
 - **Two kinds of search words** (since round 3, Nov 26): `terms` (any may match) and `must_match` (up to 3, all must match), so "food in the Goa trip" is `must_match=goa` AND any of the food words.
 - **Row ids and up to 30 rows** (round 4, Nov 26): rows carry `id`, so the AI service's `add_up_transactions` step can sum rows the model picked by meaning from a complete list, without another database call.
 - **Alternatives** (round 5, Nov 26): a `must_match` entry may be `shree|shreya`, meaning either one, still ANDed with everything else (at most 4 alternatives).
+- **Names** (Dec 28, local): `names=N` (0 to 200) also returns the different descriptions among the matching rows, each with category, type, count, total and first/last date, largest total first. Spelling is merged by case and spaces. `names_total` says how many exist, so the caller knows if the list is complete. Used for vague questions; see `AI_AND_RAG.md`, "Vague questions: look first, then decide".
 - **Never SQL from the model:** every value becomes a bound parameter. Column and sort choices come from fixed maps.
 - **Money movement:** categories in `MONEY_MOVEMENT_CATEGORIES` (env or app config, comma-separated, case-insensitive) can be included, excluded (with what was left out reported) or queried alone.
 - **Limits:** 6 search words, 20 rows, 12 groups (plus an "other" amount).

@@ -833,6 +833,24 @@ RAG and AI learning              🟡 In progress (local only)
 - Configure production secrets and proxy settings, and verify behavior in production rather than assuming it.
 - Read a real GitHub Actions run, and understand required status checks and branch protection.
 
+## Polling and free hosting (December 29, 2026)
+
+- **A page that polls keeps servers awake.** The AI Insights page asks for new questions every 3 seconds, and each check also makes that service ask Flask about the login (cached for 30 seconds). Left open and visible all day, two services would use 48 of the 750 monthly hours per day: about 15 days.
+- **Stop polling when nobody is looking:** hidden tab, page closed, logout, or 5 minutes without activity. In React, the effect's cleanup function (`clearInterval`) handles closing and logout.
+- **Never stack polls.** If one check is still waiting (a service waking up), skip the next one instead of sending 20 at once.
+- **Give background work a long timeout.** Nobody waits for it, so waiting 90 seconds for a sleeping service costs nothing, while 3 seconds would lose the data.
+
+## Never trust the browser (December 28, 2026)
+
+The Inspect tool edits the browser's own copy of the page. Blocking it would not help: anyone can send requests straight to the API. So browser checks are for convenience, and server checks are for security.
+
+- **Identity** comes from the signed token, never from the request body.
+- **Ownership** is part of every query (`id` and `user_id` together), so another user's account looks like it does not exist.
+- **Calculated values** (balances) are worked out on the server; values the client sends for them are refused or ignored.
+- **`NaN` gets past ordinary checks.** `NaN <= 0` and `balance < NaN` are both false. Check `math.isfinite` first.
+- **Check-then-act needs a lock.** Two requests can both read 5,000, both pass "is there enough?", and both withdraw. `SELECT ... FOR UPDATE` makes the second one wait and read the new balance. Always lock rows in the same order, or two requests can wait for each other forever (deadlock).
+- **How to test a race reliably:** hold an uncommitted change to the row, send the request, commit, then check the request used the new balance. Firing many requests at once only fails sometimes.
+
 ## Later Security Work
 
 - Short-lived access tokens with refresh tokens and rotation
@@ -878,6 +896,13 @@ The first copilot should use approved documentation and trusted financial-educat
 - **Chunking decides answer quality.** Splitting on headings keeps one topic per chunk, and embedding the heading path ("Credit cards in PPA > Recording a payment") lets a chunk make sense on its own.
 - **Hybrid search:** vector search matches paraphrases, and keyword search matches exact terms like "UAN" or "DICGC". Reciprocal Rank Fusion merges them by rank position, because their raw scores have different scales.
 - **Indexes:** HNSW makes nearest-neighbour search fast (approximate). GIN on a generated `tsvector` column makes full-text search fast, and Postgres keeps it up to date itself.
+  - **Having an index is not the same as using it (checked December 28, 2026, local database).** The HNSW index exists, but the search currently runs as an **exact** scan.
+    - **Who decides:** PostgreSQL's query planner, for each query. pgvector supplies both ways (the `<=>` distance and the HNSW index) and the index's cost estimate; the planner picks the cheaper plan. Our code only writes `ORDER BY embedding <=> query LIMIT 20`.
+    - **Why exact now:** there are only 125 chunks, so reading them all and sorting is cheaper. `EXPLAIN` on the app's real query shows `Seq Scan on chunks` and `Sort`, not `Index Scan using chunks_embedding_hnsw`. So no recall is lost to approximation today.
+    - **ANN recall test:** exact search gives the true nearest chunks, then count how many of them HNSW also returns. With HNSW forced on (`enable_seqscan` and `enable_sort` off for the test only): recall@5 = 100%, recall@20 = 100%. A small test: the 125 stored chunk vectors were the queries, not real questions, and near-perfect recall is expected at this size.
+    - **Two different tests:** ANN recall asks "does HNSW return the same chunks as exact search?" The labelled Help test set asks "is the right note returned?" Exact search can still return the wrong note, as "How to add money to a bank?" showed.
+    - **At larger scale:** with many thousands of chunks the planner should start to choose HNSW. Then measure recall with real questions, and raise `hnsw.ef_search` (default 40) if it is too low: better recall, slower search. Check with `EXPLAIN` instead of assuming. Production was not checked.
+    - **Interview version:** "I created an HNSW index, but the query plan showed PostgreSQL choosing an exact scan because 125 chunks is tiny. I compared the two anyway and recall was 100%. At scale I would tune `ef_search` against exact search, and keep a labelled question set for relevance."
 - **Token control starts at ingestion:** file hashes skip unchanged documents, and chunk hashes reuse vectors. Editing one paragraph costs about one embedding, not a full re-index. The dry run shows the cost before anything is spent.
 - **Evaluate retrieval separately from generation:** if the right chunk is never retrieved, no prompt can fix the answer. The 36-question set measures hit@1, hit@5 and MRR for each search mode.
 - **Data curation is a security control:** only user-facing content is indexed. Internal details such as rate limits and infrastructure are not, because whatever is retrievable can end up in an answer.
@@ -970,7 +995,7 @@ The first copilot should use approved documentation and trusted financial-educat
 
 - **Test with the real user's real questions.** My test questions all fitted the summary I had designed. The owner's first five questions found five gaps.
 - **A summary answers only the questions you predicted.** For precise questions, let the model *describe* the query (a structured, validated object) and let the backend *run* it. This is a semantic layer: much safer than text-to-SQL, and almost as flexible for one table.
-- **"Grounded" is not "correct".** The number check proved ₹11,234 was a real figure, but it was one category of the trip, not the trip's total. Shape the data so the right answer is the obvious one (one total per type, groups labelled as parts of it), and say in the prompt which figure answers "how much".
+- **"Grounded" is not "correct".** The number check proved ₹12,480 was a real figure, but it was one category of the trip, not the trip's total. Shape the data so the right answer is the obvious one (one total per type, groups labelled as parts of it), and say in the prompt which figure answers "how much".
 - **Verify against the source with independent SQL.** The owner's pgAdmin queries found the Goa mismatch in minutes. Writing the check query separately from the code is what makes it a check.
 - **Domain meaning matters as much as code.** In this ledger, transfers and card bill payments are "expenses" but are not spending, and counting card bills double-counts card spends. That rule came from the owner, not the code, so it is configuration (`MONEY_MOVEMENT_CATEGORIES`), not a hard-coded list.
 - **Chat memory is input, not truth.** History comes from the browser, so it is cleaned, tagged as data inside the user message, never stored, and never trusted for numbers.
@@ -982,7 +1007,7 @@ The first copilot should use approved documentation and trusted financial-educat
 - **LLM output varies at the edges.** The same question counted water and a Blinkit order in one run and not in the next. Make each decision visible (Counted / Not counted) rather than pretending it is deterministic.
 - **The provider validates tool calls too.** Groq failed a whole reply over a schema limit. A strict schema can turn a small model slip into an outage; be lenient where it is safe (drop extra words) and strict where it matters (Flask).
 - **One contradictory example can override a rule.** The `must_match` field description still showed the old pattern, and the model followed the example rather than the prompt.
-- **Compare against an independent answer.** The owner asked Claude and the chat the same question. Claude's separately written SQL gave ₹4,698.53; the chat gave nothing, then ₹66,371, then ₹65,461, before the fixes. Without the independent answer, those plausible numbers could have been believed.
+- **Compare against an independent answer.** The owner asked Claude and the chat the same question. Claude's separately written SQL gave ₹4,698.53; the chat gave nothing, then ₹61,284, then ₹60,374, before the fixes. Without the independent answer, those plausible numbers could have been believed.
 - **When a prompt rule keeps failing, move it into code.** Three prompt versions did not stop "or" becoming "and", or a set's total being called "gifts". An automatic rerun and hidden totals did. Remove the wrong answer from what the model can see, rather than asking it not to say it.
 - **Use the user's own words where they are unambiguous.** "X or Y" in the question is a fact the code can read. Merging the alternatives in code made OR certain, instead of hoping the model would obey a rule it had broken several times.
 - **Let the model decide, let code say it.** Once the model has filled in a structured query, the subject (spent or received), the object (search words), the period and the numbers are already plain fields, so a template writes the sentence. That saved one model call per question, and the figures can't drift.
@@ -991,7 +1016,7 @@ The first copilot should use approved documentation and trusted financial-educat
 - **Let the model name an action, never a URL.** A link the model writes can point anywhere; an action name looked up in a fixed list can only go where the app allows. Which account is a question for the app (live, with the user's login), not for the model.
 - **Rehearse the first deploy against a copy shaped like production.** A local database laid out like Supabase (vector in an `extensions` schema, a restricted login) found a migration bug before the real deploy. The one live failure left was configuration (the database login not created yet), which the pooler's error message named exactly.
 - **A `REACT_APP_` variable is public by design.** CRA builds it into the JavaScript, so a Secret type in Vercel cannot hide it. Only addresses belong there; keys stay on the server.
-- **Fixing one misreading can cause the opposite one.** "Like cab, bike rent…" was first read too narrowly (₹800), then, after a widening rule, too broadly (₹39,893), because the owner files whole trips under "Travel". Every prompt change needs re-checking against a known answer, in both directions.
+- **Fixing one misreading can cause the opposite one.** "Like cab, bike rent…" was first read too narrowly (₹900), then, after a widening rule, too broadly (₹42,150), because the owner files whole trips under "Travel". Every prompt change needs re-checking against a known answer, in both directions.
 - **Know your data's habits.** A category that covers a whole trip carries no information about the kind of spending; the description does. The fix came from looking at the rows, not at the model.
 - **StrictMode runs state updaters twice.** An updater that sets other state, such as adding a message inside `setMode(prev => …)`, does it twice in development. Keep updaters pure.
 - **Every capability costs tokens.** A richer tool definition, history and rows raised a data question from about 2,000 to about 3,200 input tokens. That is fine for personal use, but it is the first thing to trim if usage grows.
@@ -1055,6 +1080,10 @@ It is model-agnostic and pairs with LangSmith for tracing.
 4. A complex flow with branches, loops, pauses for approval or resumable state, on any model? **LangGraph**.
 
 ### Applied to PPA
+
+*Added December 27, 2026, lesson from the AI Insights page:* an answer can be numerically right and still wrong. "₹830 on food" was an exact SQL total, but for bank accounts only. Tests of the arithmetic can't catch that; seeing the request the model filled in does. This is what "observability" means for AI features.
+
+*Added December 28, 2026, lesson from vague questions:* let the model see the data's own vocabulary before it decides. "Online food orders" can't be found by guessing words, but it is easy to pick from a list of the names the user wrote. Split the work by strength: the database groups, the model judges meaning, code does the arithmetic. And when a rule must hold every time, check it in code: the model ignored the same rule in its prompt in two live tests.
 
 - **Today:** Pydantic plus a hand-written loop is the right fit. The flow is at most 2–3 model trips, and the token budget and Render's 512 MB matter. The loop lives in `ai_service/app/assistant/data_agent.py`, and the model calls are plain HTTP in `app/llm/groq.py` (Gemini fallback through the same OpenAI-compatible format).
 - **LangGraph**, if PPA grows features like "plan a monthly budget, ask me to approve each category, then save it", which is multi-step, waits for the user, and has to resume.

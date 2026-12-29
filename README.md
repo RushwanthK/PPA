@@ -150,6 +150,7 @@ Vercel deploys on push at the same time as CI runs, so CI does not block the fro
 - **Logout:** logout revokes the current token on the server, "Log out of all devices" invalidates every token, and a password change requires the current password and ends other sessions. All of this state lives in PostgreSQL.
 - **Uniform 401:** every token problem returns 401 with `{"error": ...}`, so the frontend always logs out cleanly.
 - **Request hardening:** requests over 256 KB get a JSON 413, 500 replies never include exception text, CORS no longer advertises credentials, and API responses carry CSP, frame, referrer and HSTS headers.
+- **Tampered requests (December 28, 2026, not deployed yet):** `NaN` and `Infinity` are refused everywhere, text that is too long gets a clear 400, and balance changes lock the account row, so simultaneous requests cannot spend the same money twice.
 - **Dependencies:** Python dependencies were upgraded until `pip-audit` reported no known vulnerabilities. The remaining `npm audit` advisories are only in Create React App build tooling.
 - **Not done yet:** refresh tokens, moving the token out of `localStorage`, a frontend CSP on Vercel, and migrating off CRA.
 
@@ -274,6 +275,7 @@ PPA
 │   └── utils/           # Shared utilities: dashboard_cache, auth_tokens, rate_limit, errors
 ├── portfolio-app/       # React frontend
 ├── ai_service/          # FastAPI AI service (RAG), own venv and tests — local only so far
+├── insights_service/    # FastAPI service behind the AI Insights page, own venv and tests — local only (Dec 27)
 ├── migrations/          # Alembic migrations (pg_trgm search indexes, token revocation)
 ├── tests/               # Backend automated tests
 ├── .github/workflows/   # GitHub Actions CI

@@ -5,6 +5,7 @@ This is the overall record of the AI phase: what was built, the decisions and **
 - Service-level details (setup, API, every setting): [`ai_service/README.md`](ai_service/README.md)
 - Project-wide status: [`PROJECT_STATUS.md`](PROJECT_STATUS.md)
 - Lessons in short form: [`LEARNING_NOTES.md`](LEARNING_NOTES.md), "RAG and AI Learning"
+- **Amounts:** this repo is public, so most rupee amounts in these notes were replaced with made-up ones on December 29, 2026. Sums and lessons are unchanged.
 
 **Status (November 24, 2026):** steps 1–3 are done and tested **locally only**. Nothing from this phase is committed or deployed yet. The owner decides when it is production-worthy.
 
@@ -220,7 +221,7 @@ The owner used "My data" with their own real questions and found five problems:
 | "How much on test category?" answered for the last 30 days | The spending-by-category tool defaulted to 30 days |
 | "Not just 30 days, all time" ignored the previous question | Every question was sent alone; no chat history |
 | "Trip or travel related": "no such category" | One search phrase only, and the model used the top-12 category list |
-| Goa trip ₹11,234, but SQL in pgAdmin said ₹39,893 | Flask returned ₹39,893 correctly; the model quoted the *Travel* slice (₹11,234) and left out *Repayment* (₹28,659). The number check passed, because ₹11,234 really was in the figures. |
+| Goa trip ₹12,480, but SQL in pgAdmin said ₹42,150 | Flask returned ₹42,150 correctly; the model quoted the *Travel* slice (₹12,480) and left out *Repayment* (₹29,670). The number check passed, because ₹12,480 really was in the figures. |
 
 The owner's point: a chatbot that only answers questions predicted in advance is not useful. Real products answer precise questions.
 
@@ -249,7 +250,7 @@ The owner's point: a chatbot that only answers questions predicted in advance is
   - The categories are configurable: `MONEY_MOVEMENT_CATEGORIES`, comma-separated and case-insensitive, with a generic default.
   - The AI's `auto` rule leaves them out of overall spending (no search words) and keeps them when searching. So "Goa trip" counts money paid to friends, as the owner wanted.
   - Income is never added to spending.
-  - On the owner's local data, all-time spending is ₹4.48 lakh once ₹11.4 lakh of money movement is left out.
+  - On the owner's local data, all-time spending is ₹5.2 lakh once ₹9.8 lakh of money movement is left out.
 - **AI tool `query_transactions`** replaced `summarize_transactions` and `get_spending_by_category`.
   - A Pydantic model mirrors Flask's validation, so it is checked twice, and `extra=forbid` rejects anything like a `sql` field.
   - The query is shown under the answer in plain words, for example "money out (expenses) · words: goa, trip · all time · …", so the user can see what was searched.
@@ -271,9 +272,9 @@ The owner's point: a chatbot that only answers questions predicted in advance is
 
 - **On the owner's local data**, directly in Flask with no AI call, the results matched the owner's pgAdmin SQL:
   - Zomato all time: ₹16,143.29.
-  - January 2026: ₹1,873.84 across 7 transactions; the largest was ₹408.30 on 28 Jan.
-  - Goa trip: ₹39,893 across 23 transactions.
-  - Latest haircut: 15 Mar 2026, ₹300.
+  - January 2026: ₹2,145.60 across 7 transactions; the largest was ₹515.25 on 28 Jan.
+  - Goa trip: ₹42,150 across 23 transactions.
+  - Latest haircut: 15 Mar 2026, ₹250.
 - **Live with Groq** (local test user), four questions in one chat:
   - "last transaction", "food", the follow-up "only on the credit card, and the latest one?", and "salary".
   - All were answered correctly, and the follow-up kept "food" from the previous turn.
@@ -284,11 +285,11 @@ The owner's point: a chatbot that only answers questions predicted in advance is
 
 **Round 2, the same day (the owner's test in the chat):**
 
-- **"How much did I spend on Goa trip" gave ₹47,432.96.**
-  - That was correct for the words the model chose ("goa", "trip", "travel"), but "travel" added 34 unrelated rows (petrol, Uber and so on). The Goa trip alone is ₹39,893.
+- **"How much did I spend on Goa trip" gave ₹50,318.40.**
+  - That was correct for the words the model chose ("goa", "trip", "travel"), but "travel" added 34 unrelated rows (petrol, Uber and so on). The Goa trip alone is ₹42,150.
   - *Fix (prompt `data.3`):* for a named thing (place, trip, person, merchant), search for the name itself and add no general words. Synonyms are only for general kinds of spending ("food", "travel").
   - *Re-run:* the model searched "goa" only, 2 runs out of 2.
-- **"How much was it sent from my side?" was answered as all spending (₹4.48 lakh).**
+- **"How much was it sent from my side?" was answered as all spending (₹5.2 lakh).**
   - A recording run (real Groq, fake Flask) showed the model does continue the Goa search when it gets the history.
   - Capturing the browser's request on a freshly loaded page showed the history *is* sent.
   - So the owner's page was most likely still running the code from before the change: an answer given by the old code carries no history marker, so the follow-up went out alone.
@@ -302,24 +303,24 @@ The owner's point: a chatbot that only answers questions predicted in advance is
 
 **Round 3, the same day: "how much did I spend only on food in the Goa trip?"**
 
-- **What happened:** the answer was ₹1,12,011.66, "expenses that contain goa OR food". Search words were *any-of* only, so the two sets were added together.
+- **What happened:** the answer was ₹1,18,240.35, "expenses that contain goa OR food". Search words were *any-of* only, so the two sets were added together.
 - **Fix:** a new `must_match` list (up to 3 words, **all** required) next to `terms` (any-of).
   - Flask `GET /transactions/query` and `QueryArgs` both validate it.
   - Prompt `data.4`: a named thing goes in `must_match`, and the kind of spending with its synonyms goes in `terms`.
   - "Figures used" shows "must contain: goa · any of: food, drinks, …".
 - **Live (real Groq, fake Flask, 2 runs out of 2):** `must_match=[goa]`, `terms=[food, drinks, dinner, lunch, snacks, desserts]`.
-- **On the owner's local data:** 6 of the 23 Goa expense rows matched, ₹5,764. Food-like rows the words did not catch:
-  - juice ₹1,260;
-  - "31st bf" (breakfast) ₹620;
-  - water ₹220;
-  - Blinkit ₹940 (possibly snacks).
+- **On the owner's local data:** 6 of the 23 Goa expense rows matched, ₹6,120. Food-like rows the words did not catch:
+  - juice ₹1,150;
+  - "31st bf" (breakfast) ₹540;
+  - water ₹260;
+  - Blinkit ₹870 (possibly snacks).
 
   This is the limit of keyword search: no synonym list thinks of "bf".
 - **Tests:** Flask 494 (`must_match` +3), AI service 290.
 
 **Round 4, Nov 26: picking rows by meaning ("the model picks, the code adds")**
 
-- **Why:** keyword search found 6 of the trip's food rows (₹5,764). It missed "31st bf" (breakfast), juice and water: no synonym list predicts "bf".
+- **Why:** keyword search found 6 of the trip's food rows (₹6,120). It missed "31st bf" (breakfast), juice and water: no synonym list predicts "bf".
 - **Design:**
   1. `query_transactions` lists a small set *in full*: `must_match=goa`, no `terms`, `limit=30`, and `all_rows_listed` is true.
   2. The model reads the rows and calls the new tool **`add_up_transactions(ids, label)`** with the ids that fit by meaning.
@@ -336,14 +337,14 @@ The owner's point: a chatbot that only answers questions predicted in advance is
   - when unsure, include the row and name the doubtful kinds;
   - never mention ids.
 - **Live problems found and fixed:**
-  1. **The model filtered with food words first, then picked from those 5 rows (₹3,055).** The cause was a contradictory example left in the `must_match` field description. Fixed.
+  1. **The model filtered with food words first, then picked from those 5 rows (₹3,380).** The cause was a contradictory example left in the `must_match` field description. Fixed.
   2. **Groq rejected a whole reply** because a generated tool call had 7 words for a schema limit of 6. The user would have seen "unavailable".
      - The schema no longer sends item limits: extra words are dropped (6 and 3), and Flask still enforces both limits.
      - A Groq 400 "tool call validation failed" is retried once.
   3. **Inconsistent picks** (one water row counted, another not; drinks left out). The consistency rules were added.
 - **Result on the owner's local data (real Groq, 2 runs a minute apart):**
-  - Run 1: ₹8,804, all 13 food and drink rows.
-  - Run 2: ₹8,244, which left out two water rows and one Blinkit order (₹560).
+  - Run 1: ₹8,940, all 13 food and drink rows.
+  - Run 2: ₹8,450, which left out two water rows and one Blinkit order (₹490).
   - The adding up is exact; the borderline picks still vary between runs, and the Counted / Not counted tables make that visible.
 - **Cost:** about 7,900 input tokens for a pick question, close to Groq's 8,000 tokens/minute, so about one such question per minute. Ordinary questions stay at about 3,000.
   - A short version of the picked result goes back to the model (`DataBlock.for_model`); most of the cost is the 23 rows, read in two rounds.
@@ -352,13 +353,13 @@ The owner's point: a chatbot that only answers questions predicted in advance is
 
 **Round 5, Nov 26: an owner-set comparison ("gifts for Shree or Shreya from July 2025 to now")**
 
-The owner asked the same question in the chat and to Claude. Claude worked it out separately with its own SQL on the local database plus judgement: **₹4,698.53** for the 3 rows that say "gift" for Shree. Adding things bought for her and not paid back would give ₹8,917.72.
+The owner asked the same question in the chat and to Claude. Claude worked it out separately with its own SQL on the local database plus judgement: **₹4,698.53** for the 3 rows that say "gift" for Shree. Adding things bought for her and not paid back would give ₹9,240.10.
 
 | Attempt | What the model did | Answer |
 |---|---|---|
 | Chat before the fix | must_match ["shree", "shreya"], which needs both names in one row | nothing found |
-| Prompt `data.7` | the same first query, then any-of shree/shreya/gift (every gift to anyone plus every Shree row) | ₹66,371.77, wrong |
-| Prompt `data.8` | must contain "shree or shreya", then reported the total of all 21 Shree rows as "gifts" (₹36,500 and ₹10,000 transfers included) | ₹65,461.77, wrong |
+| Prompt `data.7` | the same first query, then any-of shree/shreya/gift (every gift to anyone plus every Shree row) | ₹61,284.53, wrong |
+| Prompt `data.8` | must contain "shree or shreya", then reported the total of all 21 Shree rows as "gifts" (₹33,000 and ₹9,000 transfers included) | ₹60,374.53, wrong |
 | Prompt `data.9` + guards | (shree or shreya) AND gift; once by keywords, once by picking rows | **₹4,698.53** in every run since |
 
 **Fixes, mostly in code because prompt rules alone did not hold:**
@@ -388,13 +389,13 @@ The owner asked the same question in the chat and to Claude. Claude worked it ou
 
 **Round 7, Nov 26: "travelling like cab, bike rent, train, auto in the Goa trip"**
 
-Claude's separately written answer, from SQL plus judgement: **₹2,350**. That is the cab ₹800, vehicle repair ₹750, petrol ₹480 and ₹120, and parking ₹200 (the repair was later refunded, so ₹1,600 net). Bike rent and train tickets have no "goa" rows; they are probably inside the friends' lump-sum shares.
+Claude's separately written answer, from SQL plus judgement: **₹2,350**. That is the cab ₹900, vehicle repair ₹700, petrol ₹420 and ₹130, and parking ₹200 (the repair was later refunded, so ₹1,650 net). Bike rent and train tickets have no "goa" rows; they are probably inside the friends' lump-sum shares.
 
 | Attempt | What happened | Answer |
 |---|---|---|
-| Owner's chat | searched exactly the example words; found only the cab | ₹800 |
-| Whole set listed by code | the model treated the examples as the full list | ₹800 |
-| Prompt: "examples name a kind" + kinds of spending | the model trusted the category: almost every Goa row is filed as **Travel**, so desserts and water counted | ₹39,893, wrong |
+| Owner's chat | searched exactly the example words; found only the cab | ₹900 |
+| Whole set listed by code | the model treated the examples as the full list | ₹900 |
+| Prompt: "examples name a kind" + kinds of spending | the model trusted the category: almost every Goa row is filed as **Travel**, so desserts and water counted | ₹42,150, wrong |
 | Prompt: judge by description; leave friends' lump sums out | the same 5 rows as Claude's answer | **₹2,350** in 3 of 3 runs |
 
 **Changes:**
@@ -457,7 +458,7 @@ Claude's separately written answer, from SQL plus judgement: **₹2,350**. That 
 - Goa travel ₹2,350 (5 of 23 rows);
 - Shree/Shreya gifts since 1 Jul 2025 ₹4,698.53 (3 of 21);
 - Zomato ₹16,143.29 (53 rows);
-- latest haircut 15 Mar 2026, ₹300.
+- latest haircut 15 Mar 2026, ₹250.
 
 **Expected cost** (to be confirmed from `trips` in the owner's own tests): a simple question about 2,000 tokens (was about 4,800); a pick question about 4,500–5,500 (was about 9,000). The tool menu (about 1,350 tokens) is still sent on the planning trip; trimming it is the next candidate.
 
@@ -469,9 +470,9 @@ Claude's separately written answer, from SQL plus judgement: **₹2,350**. That 
 
 **Nov 27, owner's change: "repayment" counts as money movement**
 
-- **Question:** "Goa trip, Nov 2025 – Jan 2026, don't consider transactions like transfers". The chat answered ₹39,893.
-- **Why:** the model set `money_movement=exclude`, but the four lump sums paid to friends (₹28,659) are filed as "repayment", which was not on `MONEY_MOVEMENT_CATEGORIES`. The model chooses the search before it sees any rows.
-- **The owner added `repayment` to the list in the Flask `.env`.** The same question now leaves those four out (₹11,234).
+- **Question:** "Goa trip, Nov 2025 – Jan 2026, don't consider transactions like transfers". The chat answered ₹42,150.
+- **Why:** the model set `money_movement=exclude`, but the four lump sums paid to friends (₹29,670) are filed as "repayment", which was not on `MONEY_MOVEMENT_CATEGORIES`. The model chooses the search before it sees any rows.
+- **The owner added `repayment` to the list in the Flask `.env`.** The same question now leaves those four out (₹12,480).
 - **Effects:**
   - Searches with words keep money movement by default (`auto` = include), so "how much did the Goa trip cost" still counts friends' payments unless the user asks to leave them out.
   - Totals with no search words (overall spending or income for a period) now leave repayments out, both paid and received, and say so in the "left out" line.
@@ -492,12 +493,12 @@ Claude's separately written answer, from SQL plus judgement: **₹2,350**. That 
   - It also says how many savings transfers were left out.
   - Prompt version `data.14`.
 - **On the owner's local data:**
-  - 19 savings rows are counted: 1 withdrawal and 18 deposits, ₹1,15,535.86; 11 savings transfers (₹1,08,610.56) are left out.
+  - 19 savings rows are counted: 1 withdrawal and 18 deposits, ₹1,21,480.25; 11 savings transfers (₹1,14,205.75) are left out.
   - Goa, Shree, Zomato and haircut answers are unchanged.
   - The only savings spending found, "Excitel recharge", is filed as "transfer", so the rule leaves it out.
 - **Open question for the owner:**
   - Most savings **deposits** are money moved in from the owner's own bank (Hundi, "Cash - shree", "CC payment", "Savings", the "Goa trip" fund).
-  - As income they would add about ₹1.15 lakh to an "income, all time" answer.
+  - As income they would add about ₹1.21 lakh to an "income, all time" answer.
 - **Tests:**
   - Flask query: 29. The tests now pin the money-movement categories, so a developer's `.env` (with "repayment") can't change them.
   - AI tools, answer writer and agent: 80.
@@ -850,3 +851,130 @@ So a new migration file or an edited help note reaches Supabase on the next depl
 
 - **Step 6:** measure, then choose hosting (Render if it fits 512 MB; Supabase with the `ai` schema and a restricted role).
 - Commit only when the owner says it is production-worthy, on the branch the owner names.
+
+## AI Insights: seeing inside each question (December 27, 2026)
+
+**What:** the page `/insights` and the microservice `insights_service/`. Local only. Setup and endpoints: `insights_service/README.md`.
+
+**Ready to deploy (December 29, 2026):** page on Vercel, service on Render, with idle pause and wake-up handling. Steps: `insights_service/README.md`, "Deploying".
+
+**How it works:** the AI service fills a `Trace` (`app/assistant/trace.py`) while it answers, then posts it to the insights service in the background.
+
+**Decisions and why:**
+
+- **A separate service:** it can fail, restart or be left out without touching the assistant. It has no AI key and no database access.
+- **Push after the answer, not during:** no added waiting. Every trace step catches its own errors, and a test points it at a dead address to prove that answers still work.
+- **Memory only:** a trace holds the question, the answer and transaction rows. The audit log deliberately stores no text, and this keeps that promise.
+- **Two kinds of access:** a shared key between services for writing, the user's own login for reading.
+- **Polling, not WebSockets:** one user looking at one page every 3 seconds doesn't need a live connection.
+
+**What the first run showed:** Help estimate 1,073 against 1,081 reported (+1%). My data estimate 1,884 against 1,421 (-25%), because the tool menu is JSON and 4 characters per token is too high for it. The tool menu is about 70% of a My data request, so it is the first place to look for savings.
+
+**Also changed:** Help questions now record their model calls in `ai.audit_log.trips` (before, only My data did), and `GET /v1/usage/history` returns the signed-in user's own audit rows.
+
+## Groq's lower free limits (checked December 27, 2026)
+
+Sources: Groq's rate-limits page (console.groq.com/docs/rate-limits) and the headers on our own calls, which agree. Older tables in these documents show the November limits.
+
+| `gpt-oss-120b`, free, whole account | November 24 | December 27 |
+|---|---|---|
+| Requests a minute | 30 | **10** |
+| Requests a day | 1,000 | **100** |
+| Tokens a minute | 8,000 | 8,000 |
+| Tokens a day | 200,000 | 200,000 |
+
+**What it means for PPA:**
+
+- **Requests are now the daily bottleneck, not tokens.** Our audit log shows 1 Groq call for each Help question and 1.2 on average (2 at most) for My data, so 100 requests is about 80 to 100 questions a day for all users together.
+- **Nothing breaks at the limit:** Gemini takes over, as designed. Gemini's 500 requests a day was read in November and has not been re-checked.
+- **Our per-user caps:** 50 questions a day fits one user inside Groq's limit, but two busy users can pass it. 6 questions a minute can mean up to 12 My data calls, above Groq's 10; the extra ones go to Gemini.
+- **60,000 tokens a day per user** still fits, because Groq's token limits did not change.
+- **The "% left" figure is too optimistic:** it compares tokens with 200,000 a day and does not know about the request limit.
+  - **Fixed the same day:** with the per-user caps off, it shows the smaller of tokens left and requests left, e.g. "4 today · 97% of Groq's free requests left". Requests are counted from the per-trip records over the last 24 hours (Groq's window is rolling), for all users, leaving out calls Groq turned away with 429. With the caps on (production), the panel is unchanged: it already shows questions left and the user's own tokens.
+  - The limit is a setting, `GROQ_FREE_DAILY_REQUESTS` (default 100), so another change by Groq needs no code.
+
+## Vague questions: look first, then decide (December 28, 2026)
+
+**The problem.** In My data mode the model chose search words before seeing any data. "How much did I spend on online ordering food" became any of `online`, `food`, `order`, `delivery`. `food` matched the whole Food/Drinks category, `online` matched nothing, and the answer was an exact total of the wrong rows: ₹13,420.50 instead of ₹3,875.75.
+
+**What we did not do.** Add a list of app names to the prompt or the code. It fixes one question, and the next one (medical, cabs, gifts) breaks again.
+
+**What we did.** The RAG idea, retrieve first and then reason, applied to the user's own transactions:
+
+```
+question
+  | call 1: the model plans the search
+  | code: did the search drop one of the user's own words?  -- no --> answer (1 call)
+  |       yes, or the model asked to pick
+  | Flask: GET /transactions/query?names=200
+  |        PostgreSQL groups the period's rows by description: 135 rows -> 105 names
+  | call 2: the model sees only "number=name" under each category, and returns numbers
+  | code adds up the database's totals for those names
+  v
+"You spent X on online food orders: 14 of the 40 transactions. Counted: Zomato x11, Swiggy x3. Not counted: ..."
+```
+
+- **Names, not rows.** Up to 200 different names fit in one call. Row-by-row picking (30 rows) is still used for small sets like one trip.
+- **No amounts or dates are sent for names**, so there is nothing for the model to misquote, and a name costs a few tokens.
+- **The search words are only a fallback.** If the period has more than 200 names, they narrow it down. If it is still too many, the answer asks for a shorter period.
+- **Transfers, card bills and investments are left out** of a picked total, and the answer says how many.
+- **The answer names what it counted**, so a wrong pick is easy to see. AI Insights shows when code switched to picking.
+
+**When code switches by itself** (`tools.ignored_kind`, no word lists):
+
+| Search result | Example | Action |
+|---|---|---|
+| Nothing matched | medical, hospital, clinic | read the names |
+| A word of the question matched nothing; the rest matched a category | **online** food | read the names |
+| A word matched nothing, and no category backs up the rest | **cabs** and autos | read the names |
+| The missed words are only the model's synonyms | food, dinner, lunch | keep the search |
+| Alternatives, one backed by a category | food or gym | keep the search |
+| The matched word is what the user writes | zomato orders | keep the search |
+
+**Lesson: the prompt was not enough.** With a rule telling the model to pick by meaning, it still searched literal words for "medical" and "cabs" in live tests. The code check fixed both. Rules in a prompt are requests; checks in code are guarantees.
+
+**Test questions with known answers.** `ai_service/eval/my_data_set.json` holds a made-up ledger and 15 questions. The right totals are computed from the ledger, not typed. `python -m app.assistant.evaluate_data` runs them through the real agent, Flask and PostgreSQL:
+
+- **Free (default):** the model's replies are scripted, including its real wrong plans. It tests everything except the model's own choices.
+- **Live (`--live --only ids`):** the real model, capped at 4 calls unless `--max-calls` says otherwise.
+- **When a real question goes wrong,** copy the model's plan from AI Insights into the file. The mistake is then tested free, forever.
+
+**Cost:** a clear question still takes 1 Groq call; a vague one takes 2 (about 1,500 + 1,400 input tokens on the 48-row test ledger).
+
+**Limits:**
+
+- A name that says nothing can't be picked: "Biryani" ordered in an app looks like any other meal.
+- The picking is a judgement, so two runs can differ on borderline names.
+- A question where every word matches something, but too broadly, is not caught by the code check; it depends on the model asking to pick.
+- "Latest" or "first" questions (3 rows or fewer) are not switched.
+
+## A help question that ranked too low (December 28, 2026)
+
+"How to add money to a bank?" got "I couldn't find this in PPA's help articles". The answer was in `02-banks.md`, "Recording transactions", but that section ranked 7th and only the top 5 are sent.
+
+**Why it ranked 7th** (from the AI Insights page and the keyword index):
+
+| Search | Rank | Reason |
+|---|---|---|
+| Vector | 7 | The section covers five topics (income, expenses, limits, categories, balance after), so its vector is a blend. "Adding a bank" sounds closer, but is a different task |
+| Keyword | 13 | The note says "money coming in", never "add money". `ts_rank_cd` counts matches but not how rare a word is, so sections full of "money" and "bank" win |
+| Combined | 7 | Neither list lifts it |
+
+**Decision (owner):** find out why it ranked low before raising `RAG_TOP_K`. A higher limit sends more loosely related text with every question and hides a weak note. The token budget was not the cause: 697 of 1,800 tokens were used.
+
+**Fix:** short sections about one task each, in the words people use: "Adding money to a bank" and "Taking money out of a bank". Both link to Add Transaction.
+
+**The test set could not see this.** It checked only that the right file came back, and "Adding a bank" is in the right file. A question can now name the exact `sections`, and the four new questions do.
+
+| Mode, 50 questions | hit@1 | hit@5 | MRR |
+|---|---|---|---|
+| Vector only | 0.92 | 1.00 | 0.95 |
+| Keyword only | 0.66 | 0.94 | 0.77 |
+| **Hybrid (default)** | **0.94** | **1.00** | **0.97** |
+
+- Both new bank questions rank first.
+- No older question moved: the same two are still not first (positions 3 and 2).
+- "How do I put money into my savings account?" is second, behind the bank note on money moving to savings.
+- Cost: 5 Gemini embedding requests, no Groq calls.
+
+**Lesson:** write one section per task, titled the way a user would ask. If well-written sections still land just below 5th, then look at the limit.
