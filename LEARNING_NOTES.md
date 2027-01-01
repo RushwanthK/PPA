@@ -833,6 +833,13 @@ RAG and AI learning              🟡 In progress (local only)
 - Configure production secrets and proxy settings, and verify behavior in production rather than assuming it.
 - Read a real GitHub Actions run, and understand required status checks and branch protection.
 
+## Docker lessons (January 1, 2027)
+
+- **`.env` in `.dockerignore` matches only the top folder.** `**/.env` matches every folder. Otherwise `COPY . .` puts the keys of a nested service inside the image, where anyone who has the image can read them.
+- **`depends_on` only waits for a container to start, not to be ready.** Add a `healthcheck` and `condition: service_healthy`, or the app can start before its database accepts connections.
+- **Don't share a cache between two copies of an app.** Keys such as `user:1` mean different people in each database.
+- **Demo data must obey the app's rules.** Balances, card bills and savings transfers have to agree with each other, or the first screen an interviewer opens looks wrong. Test the script on many run dates: month ends and billing days are where it would break.
+
 ## Polling and free hosting (December 29, 2026)
 
 - **A page that polls keeps servers awake.** The AI Insights page asks for new questions every 3 seconds, and each check also makes that service ask Flask about the login (cached for 30 seconds). Left open and visible all day, two services would use 48 of the 750 monthly hours per day: about 15 days.

@@ -16,6 +16,12 @@ portfolio-app/
 # Environment
 .env
 .env.docker
+**/.env
+**/.env.*
+
+# The other services have their own images
+ai_service/
+insights_service/
 
 # VS Code
 .vscode/
@@ -37,3 +43,9 @@ PPA_backup/
 
 # Docker
 Dockerfile.old
+
+# Local only
+.claude/
+.github/
+instance/
+tests/

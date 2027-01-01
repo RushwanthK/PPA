@@ -1,3 +1,17 @@
+# The whole PPA in Docker: web app, Flask API, AI service, AI Insights and their databases.
+#
+# Start:   docker compose --env-file .env.docker up -d --build
+# Stop:    docker compose --env-file .env.docker stop
+#
+# Settings: .env.docker (copy .env.docker.example). The Groq and Gemini keys are read from
+# ai_service/.env, so they are kept in one place.
+#
+# It uses the same ports as PPA run directly on this computer (3000, 5000, 8001, 8002), so run
+# one or the other. Its Redis and AI database are separate from the ppa-redis and
+# ppa-ai-postgres containers on purpose: both setups have a "user 1", and sharing them would
+# show one user's cached dashboard or AI usage to the other.
+name: ppa
+
 services:
 
   postgres:
@@ -15,12 +29,33 @@ services:
     volumes:
       - ppa-postgres-data:/var/lib/postgresql/data
 
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # Dashboard cache and rate-limit counters. Losing them is harmless, so nothing is stored.
+  redis:
+    image: redis:8
+    container_name: ppa-redis-container
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # start.sh applies the database migrations before the app starts.
   backend:
     build: .
     container_name: ppa-backend-container
 
     depends_on:
-      - postgres
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
 
     environment:
       DATABASE_URL: ${DATABASE_URL}
@@ -28,9 +63,80 @@ services:
       FLASK_ENV: ${FLASK_ENV}
       CORS_ORIGINS: ${CORS_ORIGINS}
       PPA_PERF_DIAGNOSTICS: ${PPA_PERF_DIAGNOSTICS:-false}
+      REDIS_URL: redis://redis:6379/0
+      DASHBOARD_CACHE_TTL_SECONDS: ${DASHBOARD_CACHE_TTL_SECONDS:-900}
+      MONEY_MOVEMENT_CATEGORIES: ${MONEY_MOVEMENT_CATEGORIES:-}
 
     ports:
       - "5000:5000"
+
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:5000/')"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  # Help notes (vectors) and AI usage. Not reachable from outside Docker.
+  ai-postgres:
+    image: pgvector/pgvector:0.8.1-pg17
+    container_name: ppa-ai-postgres-container
+    environment:
+      POSTGRES_DB: ppa_ai
+      POSTGRES_USER: ppa_ai
+      POSTGRES_PASSWORD: ${AI_POSTGRES_PASSWORD:?Set AI_POSTGRES_PASSWORD in .env.docker}
+    volumes:
+      - ppa-docker-ai-data:/var/lib/postgresql/data
+      - ./ai_service/db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ppa_ai -d ppa_ai"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # start.sh applies the AI migrations and syncs the help notes (only new or changed text
+  # is sent to Gemini for embedding).
+  ai-service:
+    build: ./ai_service
+    container_name: ppa-ai-service-container
+    depends_on:
+      ai-postgres:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
+    env_file: ./ai_service/.env     # the API keys; the values below replace the local ones
+    environment:
+      AI_DATABASE_URL: postgresql://ppa_ai:${AI_POSTGRES_PASSWORD}@ai-postgres:5432/ppa_ai
+      FLASK_API_URL: http://backend:5000
+      AI_CORS_ORIGINS: ${CORS_ORIGINS}
+      INSIGHTS_URL: http://insights-service:8002
+      INSIGHTS_SERVICE_KEY: ${INSIGHTS_SERVICE_KEY:?Set INSIGHTS_SERVICE_KEY in .env.docker}
+      PORT: "8001"
+    ports:
+      - "127.0.0.1:8001:8001"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8001/health/ready')"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  insights-service:
+    build: ./insights_service
+    container_name: ppa-insights-container
+    environment:
+      INSIGHTS_SERVICE_KEY: ${INSIGHTS_SERVICE_KEY}
+      FLASK_API_URL: http://backend:5000
+      AI_API_URL: http://ai-service:8001
+      INSIGHTS_CORS_ORIGINS: ${CORS_ORIGINS}
+      PORT: "8002"
+    ports:
+      - "127.0.0.1:8002:8002"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8002/health/live')"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
 
   frontend:
     build:
@@ -41,14 +147,17 @@ services:
     ports:
       - "3000:3000"
 
+    # Addresses as the browser on this computer sees them, not container names.
     environment:
       REACT_APP_API_URL: ${REACT_APP_API_URL}
+      REACT_APP_AI_API_URL: ${REACT_APP_AI_API_URL:-http://localhost:8001}
+      REACT_APP_INSIGHTS_API_URL: ${REACT_APP_INSIGHTS_API_URL:-http://localhost:8002}
 
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
 
 volumes:
   ppa-postgres-data:
     external: true
-
-    
+  ppa-docker-ai-data:

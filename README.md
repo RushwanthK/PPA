@@ -343,6 +343,20 @@ docker compose up -d                 # Postgres 17 + pgvector on 127.0.0.1:5434
 
 Dashboard caching uses the Render Redis service in production through `REDIS_URL`. The reviewed `docker-compose.yml` does not pass `REDIS_URL` to the backend container or define a Redis service, so the local Docker Compose stack bypasses Redis. Testing configuration explicitly disables the external Redis dependency.
 
+### Everything in Docker (updated January 1, 2027)
+
+`docker-compose.yml` now runs all of PPA: web app, Flask, AI service, AI Insights, PostgreSQL, Redis and the AI database (pgvector).
+
+```bash
+docker compose --env-file .env.docker up -d --build     # start, or rebuild after code changes
+docker compose --env-file .env.docker stop              # stop; the data is kept
+```
+
+- **Settings:** copy `.env.docker.example` to `.env.docker`. The Groq and Gemini keys come from `ai_service/.env`.
+- **Ports:** the same as PPA run directly (3000, 5000, 8001, 8002), so run one or the other.
+- **Demo data:** `scripts/demo_data.sql` fills one demo user with about six months of made-up finances. Register the user in the app first; instructions are at the top of the file.
+
+
 ---
 
 # Roadmap

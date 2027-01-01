@@ -686,6 +686,13 @@ output:    text locally (terminal); JSON lines in production (Render → Logs)
 
 # Local Docker Compose Architecture
 
+*Update, January 1, 2027:* `docker-compose.yml` now defines seven services: `postgres`, `redis`, `backend`, `ai-postgres`, `ai-service`, `insights-service` and `frontend`. Each waits until the ones it needs are healthy. This replaces the earlier notes that say Compose has no Redis.
+
+- **Two kinds of address:** containers reach each other by service name (`http://backend:5000`); the browser runs outside Docker, so the web app uses `http://localhost:...`.
+- **Own Redis and AI database:** the `ppa-redis` and `ppa-ai-postgres` containers belong to PPA run directly. Cache keys and AI usage are stored by user id, and both setups have a user 1, so sharing them would mix two different users.
+- **Keys stay out of images:** `.dockerignore` skips every `.env` file in every folder; settings are passed when a container starts.
+
+
 ```
                     Browser
                        |
